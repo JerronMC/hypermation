@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,30 +21,61 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # compileSdk is 34 in app.gradle. Install that exact platform and
+      # matching build-tools instead of relying on the runner's preinstalled SDK.
+      - name: Set up Android SDK tools
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools
+
+      - name: Install required Android SDK packages
+        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
       - name: Arrange Android project (flat files -> Gradle layout)
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
+          test -f app.gradle
+          test -f AndroidManifest.xml
+          test -f accessibility_config.xml
+          compgen -G '*.java' >/dev/null
+
           mkdir -p app/src/main/java/com/hypermation/launcher
           mkdir -p app/src/main/res/mipmap-xxxhdpi
-          cp *.java app/src/main/java/com/hypermation/launcher/
+          mkdir -p app/src/main/res/xml
+
+          cp accessibility_config.xml app/src/main/res/xml/accessibility_config.xml
+          cp ./*.java app/src/main/java/com/hypermation/launcher/
           cp AndroidManifest.xml app/src/main/AndroidManifest.xml
           cp app.gradle app/build.gradle
           cp logo.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
-          if [ -f hyper.keystore ]; then
+
+          if [[ -f hyper.keystore ]]; then
             cp hyper.keystore app/hyper.keystore
           else
-            keytool -genkeypair -keystore app/hyper.keystore -storepass hyper1234 -keypass hyper1234 \
-              -alias hyper -keyalg RSA -keysize 2048 -validity 36500 \
-              -dname "CN=Hypermation,O=Hypermation,C=US"
+            keytool -genkeypair \
+              -keystore app/hyper.keystore \
+              -storetype PKCS12 \
+              -storepass hyper1234 \
+              -keypass hyper1234 \
+              -alias hyper \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 36500 \
+              -dname 'CN=Hypermation,O=Hypermation,C=US'
           fi
 
       - name: Build signed APK
-        run: gradle assembleRelease --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --no-daemon --stacktrace --warning-mode all 2>&1 | tee build.log
 
       - name: Name the APK
         run: cp app/build/outputs/apk/release/app-release.apk hypermation.apk
@@ -51,3 +85,13 @@ jobs:
         with:
           name: hypermation-apk
           path: hypermation.apk
+
+      # Keep the complete Gradle output available if the build still fails.
+      - name: Upload build log (on failure)
+        if: failure() && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypermation-build-log
+          path: build.log
+          if-no-files-found: ignore
+          
