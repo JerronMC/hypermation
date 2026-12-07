@@ -235,19 +235,46 @@ final class HomeView extends LinearLayout {
         dock.setOrientation(HORIZONTAL);
         dock.setGravity(Gravity.CENTER_VERTICAL);
         dock.setPadding(dp(8), dp(6), dp(8), dp(6));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x40FFFFFF);
-        bg.setCornerRadius(dp(30));
-        dock.setBackground(bg);
+        applyDockLook();
         LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, -2);
         dl.setMargins(dp(12), dp(4), dp(12), dp(4));
         addView(dock, dl);
 
-        pager.setOnScrollChangeListener((v, x, y, ox, oy) -> updateDots());
+        pager.setOnScrollChangeListener((v, x, y, ox, oy) -> {
+            updateDots();
+            if (scrollListener != null) {
+                int span = Math.max(1, (pageCount - 1) * pageWidth());
+                scrollListener.onScroll(Math.max(0f, Math.min(1f, x / (float) span)));
+            }
+        });
     }
 
     private int dp(float v) {
         return (int) (v * d + 0.5f);
+    }
+
+    /** Dock background: Liquid Glass or the plain translucent pill. */
+    void applyDockLook() {
+        if (cfg.glass) {
+            dock.setBackground(new GlassDrawable(dp(32), 0x30FFFFFF, cfg.texture, dp(1.2f)));
+        } else {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0x40FFFFFF);
+            bg.setCornerRadius(dp(30));
+            dock.setBackground(bg);
+        }
+    }
+
+    interface ScrollListener { void onScroll(float fraction); }
+    private ScrollListener scrollListener;
+    void setScrollListener(ScrollListener l) { scrollListener = l; }
+
+    /** Depth: dock moves more than the icon pages, so the layers seem to float apart. */
+    void setTilt(float x, float y) {
+        dock.setTranslationX(x);
+        dock.setTranslationY(y);
+        pager.setTranslationX(x * 0.45f);
+        pager.setTranslationY(y * 0.45f);
     }
 
     private int pageWidth() {

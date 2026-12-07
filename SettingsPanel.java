@@ -28,12 +28,15 @@ final class SettingsPanel extends FrameLayout {
         void onSwitchLauncher();
         void onCopy(String pkg, String label);
         void onLayoutChanged();
+        void onLookChanged();
+        void onAddWidget();
+        void onReplaySetup();
     }
 
     private static final int ACCENT = 0xFF2F7BFF;
     private static final int CARD = 0xFF151C2B;
     private static final int TEXT = 0xFFFFFFFF;
-    private static final int SUB = 0xFF8A94A8;
+    private static final int SUB = 0xFFAAB4C8;
 
     private final AnimConfig cfg;
     private final Host host;
@@ -46,7 +49,7 @@ final class SettingsPanel extends FrameLayout {
         this.cfg = cfg;
         this.host = host;
         this.d = c.getResources().getDisplayMetrics().density;
-        setBackgroundColor(0xFA070B14);
+        setBackgroundColor(cfg.glass ? 0xB8070B14 : 0xFA070B14);
         setClickable(true);
         build();
     }
@@ -66,6 +69,7 @@ final class SettingsPanel extends FrameLayout {
 
     private void build() {
         final int keep = sv != null ? sv.getScrollY() : 0;
+        setBackgroundColor(cfg.glass ? 0xB8070B14 : 0xFA070B14);
         removeAllViews();
         sv = new ScrollView(getContext());
         sv.setVerticalScrollBarEnabled(false);
@@ -84,11 +88,13 @@ final class SettingsPanel extends FrameLayout {
         head.addView(back);
         head.addView(text("Hypermation", 24, TEXT, true));
         list.addView(head);
-        TextView sub = text("Animation, shape, layout and gestures", 13, SUB, false);
+        TextView sub = text("V3 \u2022 Animation, glass, widgets, layout and gestures", 13, SUB, false);
         sub.setPadding(dp(8), 0, 0, dp(6));
         list.addView(sub);
+        addJumpBar();
 
         // ---- animation on/off
+        label("App animation");
         LinearLayout main = card();
         switchRow(main, "App Animation Open/Close", "Icon grows to the center, then shrinks back",
                 cfg.enabled, v -> { cfg.enabled = v; cfg.save(); });
@@ -112,7 +118,7 @@ final class SettingsPanel extends FrameLayout {
         // ---- shape + smoothing
         label("Shape and smoothing");
         LinearLayout shape = card();
-        seekRow(shape, "Corner radius", 0, 80, cfg.cornerDp, " dp", v -> cfg.cornerDp = v, null);
+        seekRow(shape, "Corner radius", 0, 160, cfg.cornerDp, " dp", v -> cfg.cornerDp = v, null);
         seekRow(shape, "Smooth size", 0, 100, cfg.sizeSmooth, "%", v -> cfg.sizeSmooth = v, null);
         seekRow(shape, "Smooth position", 0, 100, cfg.posSmooth, "%", v -> cfg.posSmooth = v, null);
         list.addView(shape);
@@ -120,10 +126,10 @@ final class SettingsPanel extends FrameLayout {
         // ---- timing
         label("Timing");
         LinearLayout timing = card();
-        seekRow(timing, "Duration", 150, 900, cfg.duration, " ms", v -> cfg.duration = v, null);
+        seekRow(timing, "Duration", 100, 3000, cfg.duration, " ms", v -> cfg.duration = v, null);
         seekRow(timing, "Response", 0, 100, cfg.response, "%", v -> cfg.response = v, null);
         seekRow(timing, "Smoothness", 0, 100, cfg.smoothness, "%", v -> cfg.smoothness = v, null);
-        seekRow(timing, "Close speed", 50, 150, cfg.closeSpeed, "%", v -> cfg.closeSpeed = v, null);
+        seekRow(timing, "Close speed", 25, 300, cfg.closeSpeed, "%", v -> cfg.closeSpeed = v, null);
         list.addView(timing);
 
         // ---- behavior
@@ -151,11 +157,56 @@ final class SettingsPanel extends FrameLayout {
         // ---- layout
         label("Layout");
         LinearLayout lay = card();
-        seekRow(lay, "Columns (drawer)", 3, 6, cfg.columns, "", v -> cfg.columns = v, this::layoutChanged);
-        seekRow(lay, "Icon size", 40, 80, cfg.iconDp, " dp", v -> cfg.iconDp = v, this::layoutChanged);
+        seekRow(lay, "Columns (drawer)", 3, 8, cfg.columns, "", v -> cfg.columns = v, this::layoutChanged);
+        seekRow(lay, "Icon size", 32, 110, cfg.iconDp, " dp", v -> cfg.iconDp = v, this::layoutChanged);
         switchRow(lay, "App names", "Show labels under icons",
                 cfg.labels, v -> { cfg.labels = v; layoutChanged(); });
         list.addView(lay);
+
+        // ---- V3: look
+        label("Liquid Glass");
+        LinearLayout gl = card();
+        switchRow(gl, "Liquid Glass", "Frosted dock, buttons and panels with a light-catching edge",
+                cfg.glass, v -> { cfg.glass = v; cfg.save(); host.onLookChanged(); });
+        switchRow(gl, "Advanced texture", "Fine grain on glass surfaces",
+                cfg.texture, v -> { cfg.texture = v; cfg.save(); host.onLookChanged(); });
+        seekRow(gl, "Background blur", 0, 200, cfg.glassBlur, "", v -> cfg.glassBlur = v,
+                () -> host.onLookChanged());
+        switchRow(gl, "Settings button", "Always show the gear on the home screen",
+                cfg.gear, v -> { cfg.gear = v; cfg.save(); host.onLookChanged(); });
+        list.addView(gl);
+
+        label("Smoothness");
+        LinearLayout fp = card();
+        switchRow(fp, "120 fps", "Always use the highest refresh rate this screen supports",
+                cfg.fps120, v -> { cfg.fps120 = v; cfg.save(); host.onLookChanged(); });
+        switchRow(fp, "iOS volume bar", "Slim glass volume pill while you are on the home screen",
+                cfg.iosVolume, v -> { cfg.iosVolume = v; cfg.save(); });
+        list.addView(fp);
+
+        label("Widgets");
+        LinearLayout wd = card();
+        TextView add = button("+  Add widget", ACCENT);
+        add.setOnClickListener(v -> host.onAddWidget());
+        wd.addView(add, rowParams(4));
+        wd.addView(text("Long press a widget on the home screen to remove it. Needs the copied home screen.",
+                12, SUB, false));
+        list.addView(wd);
+
+        label("Wallpaper depth");
+        LinearLayout dp3 = card();
+        switchRow(dp3, "3D depth", "Dock and icons float apart when you tilt the phone; wallpaper shifts with pages",
+                cfg.depth, v -> { cfg.depth = v; cfg.save(); });
+        seekRow(dp3, "Depth strength", 0, 100, cfg.depthStrength, "%", v -> cfg.depthStrength = v, null);
+        TextView wp = button("Change wallpaper", 0xFF232C3F);
+        wp.setOnClickListener(v -> openIntent(new android.content.Intent(android.content.Intent.ACTION_SET_WALLPAPER)));
+        dp3.addView(wp, rowParams(8));
+        TextView ls = button("Lock screen settings", 0xFF232C3F);
+        ls.setOnClickListener(v -> openIntent(new android.content.Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS)));
+        dp3.addView(ls, rowParams(8));
+        dp3.addView(text("Android keeps the lock screen and notification shade inside the system, so a launcher "
+                + "can only open their settings.", 12, SUB, false));
+        list.addView(dp3);
 
         // ---- gestures
         label("Gesture bar");
@@ -167,6 +218,14 @@ final class SettingsPanel extends FrameLayout {
                 cfg.gestureNav, v -> { cfg.gestureNav = v; layoutChanged(); });
         switchRow(gest, "Swipe up for all apps", "Needs the copied home screen",
                 cfg.swipeUp, v -> { cfg.swipeUp = v; cfg.save(); });
+        TextView gh = text("HyperOS / MIUI blocks the system's full-screen gestures for third-party "
+                + "launchers (the 'Attention' pop-up). That is a system rule an app cannot bypass. "
+                + "Use Buttons navigation, or swipe up inside Hypermation for all apps.", 12, SUB, false);
+        gh.setPadding(0, dp(8), 0, 0);
+        gest.addView(gh);
+        TextView nav = button("Open system settings", 0xFF232C3F);
+        nav.setOnClickListener(v -> openIntent(new android.content.Intent(android.provider.Settings.ACTION_SETTINGS)));
+        gest.addView(nav, rowParams(8));
         list.addView(gest);
 
         // ---- original launcher
@@ -205,11 +264,51 @@ final class SettingsPanel extends FrameLayout {
         sw.setOnClickListener(v -> host.onSwitchLauncher());
         list.addView(sw, rowParams(10));
 
+        TextView again = button("Show intro and setup again", 0xFF232C3F);
+        again.setOnClickListener(v -> host.onReplaySetup());
+        list.addView(again, rowParams(10));
+
         TextView reset = button("Reset to default", 0xFF232C3F);
         reset.setOnClickListener(v -> { cfg.reset(); layoutChanged(); build(); });
         list.addView(reset, rowParams(10));
 
         sv.post(() -> sv.scrollTo(0, keep));
+    }
+
+    private void openIntent(android.content.Intent i) {
+        try { getContext().startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); }
+        catch (Exception e) { android.widget.Toast.makeText(getContext(), "Not available", android.widget.Toast.LENGTH_SHORT).show(); }
+    }
+
+    /** Sticky-looking row of big chips that jump to a section. */
+    private void addJumpBar() {
+        final String[] names = {"Animation", "Timing", "Glass", "Widgets", "Layout", "Gestures", "Launcher"};
+        final String[] keys = {"APP ANIMATION", "TIMING", "LIQUID GLASS", "WIDGETS", "LAYOUT", "GESTURE BAR", "ORIGINAL LAUNCHER"};
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(getContext());
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(getContext());
+        for (int i = 0; i < names.length; i++) {
+            final String key = keys[i];
+            TextView c = text(names[i], 14, TEXT, true);
+            c.setPadding(dp(16), dp(10), dp(16), dp(10));
+            c.setBackground(new GlassDrawable(dp(20), 0x33FFFFFF, false, dp(1)));
+            c.setOnClickListener(v -> {
+                for (int k = 0; k < list.getChildCount(); k++) {
+                    View ch = list.getChildAt(k);
+                    if (ch instanceof TextView && key.equals(String.valueOf(((TextView) ch).getText()))) {
+                        sv.smoothScrollTo(0, ch.getTop());
+                        return;
+                    }
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = dp(8);
+            row.addView(c, lp);
+        }
+        hs.addView(row);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
+        hp.bottomMargin = dp(8);
+        list.addView(hs, hp);
     }
 
     private LinearLayout.LayoutParams rowParams(int topDp) {
@@ -253,7 +352,8 @@ final class SettingsPanel extends FrameLayout {
         LinearLayout l = new LinearLayout(getContext());
         l.setOrientation(LinearLayout.VERTICAL);
         l.setPadding(dp(16), dp(10), dp(16), dp(12));
-        l.setBackground(round(CARD, 18));
+        l.setBackground(cfg.glass ? new GlassDrawable(dp(20), 0x26FFFFFF, cfg.texture, dp(1))
+                : round(CARD, 18));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = dp(12);
         l.setLayoutParams(lp);
@@ -268,8 +368,8 @@ final class SettingsPanel extends FrameLayout {
         row.setPadding(0, dp(8), 0, dp(8));
         LinearLayout col = new LinearLayout(getContext());
         col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(text(title, 16, TEXT, false));
-        col.addView(text(sub, 12, SUB, false));
+        col.addView(text(title, 17, TEXT, false));
+        col.addView(text(sub, 13, SUB, false));
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
         final Switch sw = new Switch(getContext());
         sw.setChecked(on);
@@ -288,7 +388,7 @@ final class SettingsPanel extends FrameLayout {
                          final String unit, final IntConsumer set, final Runnable after) {
         LinearLayout head = new LinearLayout(getContext());
         head.setPadding(0, dp(8), 0, 0);
-        TextView name = text(title, 16, TEXT, false);
+        TextView name = text(title, 17, TEXT, false);
         final TextView val = text(cur + unit, 14, ACCENT, true);
         head.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
         head.addView(val);

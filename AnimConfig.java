@@ -49,6 +49,19 @@ final class AnimConfig {
     int iconDp = 56;
     boolean labels = true;
 
+    // V3 look + extras
+    boolean glass = true;       // Liquid Glass
+    boolean texture = true;     // advanced grain texture
+    int glassBlur = 60;         // 0..200 background blur
+    boolean fps120 = true;      // always ask for the highest refresh rate
+    boolean iosVolume = true;
+    boolean depth = true;       // wallpaper 3D depth / tilt
+    int depthStrength = 50;     // 0..100
+    boolean gear = true;        // always-visible settings button
+    boolean setupDone = false;
+    boolean autoCopy = true;
+    String widgets = "";        // comma separated appWidgetIds
+
     // gestures + original launcher copy
     boolean gestureNav = true;
     boolean swipeUp = true;
@@ -74,25 +87,36 @@ final class AnimConfig {
         sp = c.getSharedPreferences("hyper_anim", Context.MODE_PRIVATE);
         enabled = sp.getBoolean("enabled", enabled);
         style = clamp(sp.getInt("style", style), 0, STYLES.length - 1);
-        duration = sp.getInt("duration", duration);
+        duration = clamp(sp.getInt("duration", duration), 100, 3000);
         response = sp.getInt("response", response);
         smoothness = sp.getInt("smoothness", smoothness);
-        cornerDp = clamp(sp.getInt("cornerDp", cornerDp), 0, 80);
+        cornerDp = clamp(sp.getInt("cornerDp", cornerDp), 0, 160);
         sizeSmooth = sp.getInt("sizeSmooth", sizeSmooth);
         posSmooth = sp.getInt("posSmooth", posSmooth);
-        closeSpeed = clamp(sp.getInt("closeSpeed", closeSpeed), 50, 150);
+        closeSpeed = clamp(sp.getInt("closeSpeed", closeSpeed), 25, 300);
         origin = clamp(sp.getInt("origin", origin), 0, 2);
         level = clamp(sp.getInt("level", level), 0, 3);
         parallel = sp.getBoolean("parallel", parallel);
         smoother = sp.getBoolean("smoother", smoother);
         responsive = sp.getBoolean("responsive", responsive);
         haptics = sp.getBoolean("haptics", haptics);
-        columns = clamp(sp.getInt("columns", columns), 3, 6);
-        iconDp = clamp(sp.getInt("iconDp", iconDp), 40, 80);
+        columns = clamp(sp.getInt("columns", columns), 3, 8);
+        iconDp = clamp(sp.getInt("iconDp", iconDp), 32, 110);
         labels = sp.getBoolean("labels", labels);
         gestureNav = sp.getBoolean("gestureNav", gestureNav);
         swipeUp = sp.getBoolean("swipeUp", swipeUp);
         useCopy = sp.getBoolean("useCopy", useCopy);
+        glass = sp.getBoolean("glass", glass);
+        texture = sp.getBoolean("texture", texture);
+        glassBlur = clamp(sp.getInt("glassBlur", glassBlur), 0, 200);
+        fps120 = sp.getBoolean("fps120", fps120);
+        iosVolume = sp.getBoolean("iosVolume", iosVolume);
+        depth = sp.getBoolean("depth", depth);
+        depthStrength = clamp(sp.getInt("depthStrength", depthStrength), 0, 100);
+        gear = sp.getBoolean("gear", gear);
+        setupDone = sp.getBoolean("setupDone", setupDone);
+        autoCopy = sp.getBoolean("autoCopy", autoCopy);
+        widgets = sp.getString("widgets", widgets);
         home = sp.getString("home", null);
         homeFrom = sp.getString("homeFrom", null);
     }
@@ -109,13 +133,20 @@ final class AnimConfig {
                 .putInt("columns", columns).putInt("iconDp", iconDp).putBoolean("labels", labels)
                 .putBoolean("gestureNav", gestureNav).putBoolean("swipeUp", swipeUp)
                 .putBoolean("useCopy", useCopy)
+                .putBoolean("glass", glass).putBoolean("texture", texture)
+                .putInt("glassBlur", glassBlur).putBoolean("fps120", fps120)
+                .putBoolean("iosVolume", iosVolume).putBoolean("depth", depth)
+                .putInt("depthStrength", depthStrength).putBoolean("gear", gear)
+                .putBoolean("setupDone", setupDone).putBoolean("autoCopy", autoCopy)
+                .putString("widgets", widgets)
                 .putString("home", home).putString("homeFrom", homeFrom)
                 .apply();
     }
 
     /** Resets everything except the copied launcher layout. */
     void reset() {
-        enabled = true; closeSpeed = 100; origin = 0; level = 2;
+        enabled = true; glass = true; texture = true; glassBlur = 60; fps120 = true; iosVolume = true;
+        depth = true; depthStrength = 50; gear = true; closeSpeed = 100; origin = 0; level = 2;
         parallel = true; smoother = true; responsive = true; haptics = true;
         columns = 4; iconDp = 56; labels = true; gestureNav = true; swipeUp = true;
         applyPreset(0);
@@ -127,6 +158,26 @@ final class AnimConfig {
         int[] p = PRESETS[style];
         duration = p[0]; response = p[1]; smoothness = p[2];
         cornerDp = p[3]; sizeSmooth = p[4]; posSmooth = p[5];
+        save();
+    }
+
+    java.util.List<Integer> widgetIds() {
+        java.util.ArrayList<Integer> l = new java.util.ArrayList<>();
+        for (String p : widgets.split(",")) {
+            try { if (!p.isEmpty()) l.add(Integer.parseInt(p.trim())); } catch (Exception ignored) { }
+        }
+        return l;
+    }
+
+    void addWidget(int id) {
+        widgets = widgets.isEmpty() ? String.valueOf(id) : widgets + "," + id;
+        save();
+    }
+
+    void removeWidget(int id) {
+        StringBuilder sb = new StringBuilder();
+        for (int w : widgetIds()) if (w != id) sb.append(sb.length() > 0 ? "," : "").append(w);
+        widgets = sb.toString();
         save();
     }
 

@@ -104,6 +104,37 @@ final class ZoomView extends View {
         a.start();
     }
 
+    boolean hasLaunched() { return launched; }
+
+    /** Turn around from wherever the animation is right now. Never launches the app afterwards. */
+    void reverse(final AnimConfig cfg, final Runnable end) {
+        if (anim != null) anim.cancel();
+        launched = true; // a pending launch is dropped
+        final float start = clamp(p);
+        if (start <= 0.001f) { p = 0f; invalidate(); if (end != null) end.run(); return; }
+        final ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
+        a.setDuration(Math.max(80, (int) (cfg.effectiveDuration(false) * (0.35f + 0.65f * start))));
+        a.setInterpolator(new LinearInterpolator());
+        a.addUpdateListener(va -> {
+            p = start * (1f - cfg.interpolate(va.getAnimatedFraction()));
+            applyDepth();
+            invalidate();
+        });
+        a.addListener(new AnimatorListenerAdapter() {
+            private boolean canceled;
+            @Override public void onAnimationCancel(Animator animation) { canceled = true; }
+            @Override public void onAnimationEnd(Animator animation) {
+                if (canceled) return;
+                p = 0f;
+                applyDepth();
+                invalidate();
+                if (end != null) end.run();
+            }
+        });
+        anim = a;
+        a.start();
+    }
+
     /** Stop everything and give the home screen back its normal look. */
     void release() {
         if (anim != null) {

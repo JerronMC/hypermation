@@ -8,7 +8,15 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.app.WallpaperManager;
+import android.appwidget.AppWidgetProviderInfo;
 import android.content.pm.PackageManager;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.view.Display;
+import android.view.KeyEvent;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -74,6 +82,26 @@ public class MainActivity extends Activity {
     private int slop, topInset, bottomInset, leftInset, rightInset;
     private final RectF lastRect = new RectF();
     private ImageView hiddenIcon;
+    private boolean closing;
+    private WidgetShelf shelf;
+    private VolumeBar volume;
+    private TextView gear;
+    private SetupView setup;
+    private SensorManager sensors;
+    private float tiltX, tiltY, scrollFrac;
+    private final SensorEventListener tilt = new SensorEventListener() {
+        @Override public void onSensorChanged(SensorEvent e) {
+            if (!cfg.depth || !copyMode() || zoom != null || panelVisible()) return;
+            tiltX += (e.values[0] - tiltX) * 0.08f;
+            tiltY += (e.values[1] - tiltY) * 0.08f;
+            float k = dp(12) * (cfg.depthStrength / 50f) / 9.8f;
+            float x = Math.max(-1.2f, Math.min(1.2f, -tiltX)) * k;
+            float y = Math.max(-1.2f, Math.min(1.2f, tiltY - 4.5f)) * k;
+            home.setTilt(x, y);
+            pushWallpaperOffset(x / Math.max(1f, dp(40)));
+        }
+        @Override public void onAccuracyChanged(Sensor s, int a) { }
+    };
 
     private final BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -113,6 +141,7 @@ public class MainActivity extends Activity {
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         applyWindow();
+        w.setWindowAnimations(0);
 
         root = new FrameLayout(this);
 
@@ -174,6 +203,27 @@ public class MainActivity extends Activity {
         content.addView(drawer, new FrameLayout.LayoutParams(-1, -1));
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
 
+        shelf = new WidgetShelf(this, cfg, this::applyInsetsNow);
+        FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(-1, dp(150), Gravity.TOP);
+        content.addView(shelf, content.indexOfChild(drawer), sl);
+        home.setScrollListener(f -> { scrollFrac = f; pushWallpaperOffset(0f); });
+
+        volume = new VolumeBar(this);
+        root.addView(volume, new FrameLayout.LayoutParams(-1, -1));
+
+        gear = new TextView(this);
+        gear.setText("\u2699");
+        gear.setTextSize(22);
+        gear.setTextColor(Color.WHITE);
+        gear.setGravity(Gravity.CENTER);
+        gear.setOnClickListener(v -> openSettings());
+        FrameLayout.LayoutParams gl = new FrameLayout.LayoutParams(dp(46), dp(46),
+                Gravity.TOP | Gravity.END);
+        gl.rightMargin = dp(14);
+        gl.topMargin = dp(40);
+        root.addView(gear, gl);
+        sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+
         root.setOnApplyWindowInsetsListener((v, ins) -> {
             topInset = ins.getSystemWindowInsetTop();
             leftInset = ins.getSystemWindowInsetLeft();
@@ -194,7 +244,97 @@ public class MainActivity extends Activity {
         else registerReceiver(pkgReceiver, f);
 
         applyMode();
+        applyLook();
         loadApps();
+
+        if (!cfg.setupDone) {
+            setup = new SetupView(this, cfg, new SetupView.Host() {
+                @Override public void onChooseHome() { openHomeChooser(); }
+                @Override public void onAutoCopy() { runAutoCopy(); }
+                @Override public void onDone() {
+                    root.removeView(setup);
+                    setup = null;
+                    maybeAutoCopy();
+                }
+            });
+            root.addView(setup, new FrameLayout.LayoutParams(-1, -1));
+        }
+    }
+
+    private void applyInsetsNow() {
+        updateShelf();
+        applyInsets();
+    }
+
+    private void updateShelf() {
+        boolean show = copyMode() && !cfg.widgetIds().isEmpty();
+        shelf.setVisibility(show ? View.VISIBLE : View.GONE);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) shelf.getLayoutParams();
+        lp.topMargin = topInset + dp(8);
+        shelf.setLayoutParams(lp);
+    }
+
+    private void pushWallpaperOffset(float extra) {
+        try {
+            WallpaperManager.getInstance(this).setWallpaperOffsets(
+                    root.getWindowToken(), Math.max(0f, Math.min(1f, scrollFrac + extra)), 0.5f);
+        } catch (Throwable ignored) { }
+    }
+
+    /** Liquid Glass look for everything that is drawn by the launcher itself. */
+    private void applyLook() {
+        gear.setVisibility(cfg.gear ? View.VISIBLE : View.GONE);
+        if (cfg.glass) {
+            gear.setBackground(new GlassDrawable(dp(23), 0x44FFFFFF, cfg.texture, dp(1.2f)));
+        } else {
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(0xCC2F7BFF);
+            gear.setBackground(g);
+        }
+        home.applyDockLook();
+        drawer.setBackgroundColor(copyMode() ? (cfg.glass ? 0x99070B14 : 0xF2070B14) : 0);
+        applyBlur();
+        boostRefresh(false);
+    }
+
+    private void applyBlur() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        try {
+            boolean on = cfg.glass && (panelVisible() || (copyMode() && drawerOpen));
+            getWindow().setBackgroundBlurRadius(on ? (int) (cfg.glassBlur * density / 2f) : 0);
+        } catch (Throwable ignored) { }
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (cfg.iosVolume && volume.onKey(e)) return true;
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        shelf.onResult(req, res);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        shelf.start();
+        shelf.reload();
+        updateShelf();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        shelf.stop();
+    }
+
+    void addWidgetDialog() {
+        final List<AppWidgetProviderInfo> ps = shelf.providers();
+        final String[] names = new String[ps.size()];
+        PackageManager pm = getPackageManager();
+        for (int i = 0; i < names.length; i++) names[i] = String.valueOf(ps.get(i).loadLabel(pm));
+        new AlertDialog.Builder(this).setTitle("Add widget")
+                .setItems(names, (dlg, which) -> shelf.add(ps.get(which))).show();
     }
 
     @Override protected void onDestroy() {
@@ -205,20 +345,27 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (zoom != null) {
-            if (pendingClose) playClose();
-            else if (!zooming) finishZoom();
+        if (zoom != null && !closing && (pendingClose || !zooming)) playClose();
+        boostRefresh(false);
+        if (cfg.depth && sensors != null) {
+            Sensor a = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (a != null) sensors.registerListener(tilt, a, SensorManager.SENSOR_DELAY_GAME);
         }
     }
 
     @Override protected void onPause() {
         super.onPause();
         if (held) setHold(false);
+        if (sensors != null) sensors.unregisterListener(tilt);
     }
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         if (Intent.ACTION_MAIN.equals(i.getAction())) { // Home button / home gesture
+            if (zoom != null) { // opening or open: turn around, never start the app again
+                if (!closing) playClose();
+                return;
+            }
             if (panelVisible()) hideSettings();
             if (held) setHold(false);
             if (zoom == null && !pendingClose) {
@@ -230,7 +377,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (panelVisible()) hideSettings();
+        if (zoom != null && !closing) playClose();
+        else if (panelVisible()) hideSettings();
         else if (copyMode() && drawerOpen) setDrawer(false);
         else if (held) setHold(false);
     }
@@ -247,7 +395,12 @@ public class MainActivity extends Activity {
     private void applyInsets() {
         int gx = dp(8);
         grid.setPadding(leftInset + gx, topInset + dp(16), rightInset + gx, bottomInset + dp(16));
-        home.setInsets(leftInset, topInset + dp(8), rightInset, bottomInset + dp(6));
+        int shelfH = (copyMode() && !cfg.widgetIds().isEmpty()) ? shelf.heightPx() + dp(8) : 0;
+        home.setInsets(leftInset, topInset + dp(8) + shelfH, rightInset, bottomInset + dp(6));
+        volume.setPadding(leftInset, 0, 0, 0);
+        FrameLayout.LayoutParams gl = (FrameLayout.LayoutParams) gear.getLayoutParams();
+        gl.topMargin = topInset + dp(10);
+        gear.setLayoutParams(gl);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) settingsBtn.getLayoutParams();
         lp.topMargin = topInset + dp(14);
         settingsBtn.setLayoutParams(lp);
@@ -267,7 +420,7 @@ public class MainActivity extends Activity {
         boolean cm = copyMode();
         home.setVisibility(cm ? View.VISIBLE : View.GONE);
         drawer.animate().cancel();
-        drawer.setBackgroundColor(cm ? 0xF2070B14 : 0);
+        drawer.setBackgroundColor(cm ? (cfg.glass ? 0x99070B14 : 0xF2070B14) : 0);
         drawerOpen = !cm;
         drawer.setTranslationY(cm ? screenH() : 0f);
         drawer.setVisibility(cm ? View.INVISIBLE : View.VISIBLE);
@@ -281,7 +434,8 @@ public class MainActivity extends Activity {
         applyMode();
         rebuildHome();
         root.requestApplyInsets();
-        applyInsets();
+        applyInsetsNow();
+        applyLook();
     }
 
     private void setDrawer(final boolean open) {
@@ -296,6 +450,7 @@ public class MainActivity extends Activity {
                         grid.setSelection(0);
                     }
                 }).start();
+        applyBlur();
     }
 
     // ------------------------------------------------------------ app loading
@@ -372,7 +527,15 @@ public class MainActivity extends Activity {
 
     /** Picks Hyper Launcher > Hyper copies the original launcher > done. Runs once. */
     private void maybeAutoCopy() {
-        if (autoTried || cfg.home != null || apps.isEmpty() || !isDefaultHome()) return;
+        if (!cfg.autoCopy || !cfg.setupDone || cfg.home != null) return;
+        runAutoCopy();
+    }
+
+    private void runAutoCopy() {
+        if (autoTried || apps.isEmpty()) {
+            if (apps.isEmpty()) ui.postDelayed(this::runAutoCopy, 800);
+            return;
+        }
         autoTried = true;
         List<ResolveInfo> c = OriginalCopier.candidates(this);
         if (c.isEmpty()) return;
@@ -392,6 +555,7 @@ public class MainActivity extends Activity {
                 applyMode();
                 rebuildHome();
                 if (panel != null) panel.refresh();
+                updateShelf();
                 Toast.makeText(this, r.exact
                                 ? "Copied " + label + " home screen"
                                 : label + " locks its layout - copied dock + all apps",
@@ -449,7 +613,16 @@ public class MainActivity extends Activity {
     }
 
     private void launch(AppItem item, ImageView iv) {
-        if (zooming || zoom != null) return;
+        if (zoom != null) { // spam tapping: drop the old overlay at once, start fresh
+            zoom.release();
+            root.removeView(zoom);
+            zoom = null;
+            if (hiddenIcon != null) hiddenIcon.setAlpha(1f);
+            hiddenIcon = null;
+            zooming = false;
+            pendingClose = false;
+            closing = false;
+        }
         final Intent in = new Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(item.cn)
@@ -481,7 +654,7 @@ public class MainActivity extends Activity {
         zooming = true;
         boostRefresh(true);
 
-        float launchAt = cfg.parallel ? 0f : (cfg.responsive ? 0.75f : 1f);
+        float launchAt = cfg.parallel ? 0.1f : (cfg.responsive ? 0.75f : 1f);
         zoom.play(true, cfg, launchAt, () -> startApp(in), () -> {
             zooming = false;
             boostRefresh(false);
@@ -490,8 +663,9 @@ public class MainActivity extends Activity {
 
     private void startApp(Intent in) {
         try {
-            ActivityOptions o = ActivityOptions.makeCustomAnimation(this, android.R.anim.fade_in, 0);
+            ActivityOptions o = ActivityOptions.makeCustomAnimation(this, 0, 0);
             startActivity(in, o.toBundle());
+            overridePendingTransition(0, 0);
             pendingClose = true;
         } catch (Exception e) {
             toastFail();
@@ -501,11 +675,12 @@ public class MainActivity extends Activity {
     }
 
     private void playClose() {
-        if (zoom == null) return;
+        if (zoom == null || closing) return;
         pendingClose = false;
+        closing = true;
         zooming = true;
         boostRefresh(true);
-        zoom.play(false, cfg, -1f, null, this::finishZoom);
+        zoom.reverse(cfg, this::finishZoom);
     }
 
     private void finishZoom() {
@@ -521,6 +696,7 @@ public class MainActivity extends Activity {
         content.setAlpha(1f);
         zooming = false;
         pendingClose = false;
+        closing = false;
         boostRefresh(false);
     }
 
@@ -555,12 +731,23 @@ public class MainActivity extends Activity {
     private void boostRefresh(boolean on) {
         try {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
-            float want = (on && cfg.smoother && cfg.level >= 2) ? 120f : 0f;
+            float want = (cfg.fps120 || (on && cfg.smoother && cfg.level >= 2)) ? maxRefresh() : 0f;
             if (lp.preferredRefreshRate != want) {
                 lp.preferredRefreshRate = want;
                 getWindow().setAttributes(lp);
             }
         } catch (Throwable ignored) { }
+    }
+
+    private float maxRefresh() {
+        float m = 60f;
+        try {
+            Display disp = getWindowManager().getDefaultDisplay();
+            for (Display.Mode md : disp.getSupportedModes()) m = Math.max(m, md.getRefreshRate());
+        } catch (Throwable t) {
+            m = 120f;
+        }
+        return m;
     }
 
     private void toastFail() {
@@ -583,7 +770,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (panelVisible() || zooming || zoom != null) return super.dispatchTouchEvent(ev);
+        if (setup != null || panelVisible() || zooming || zoom != null) return super.dispatchTouchEvent(ev);
         final boolean cm = copyMode();
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -683,6 +870,14 @@ public class MainActivity extends Activity {
                 @Override public void onSwitchLauncher() { openHomeChooser(); }
                 @Override public void onCopy(String pkg, String label) { copyFrom(pkg, label); }
                 @Override public void onLayoutChanged() { applyLayout(); }
+                @Override public void onLookChanged() { applyLook(); if (panel != null) panel.refresh(); }
+                @Override public void onAddWidget() { addWidgetDialog(); }
+                @Override public void onReplaySetup() {
+                    hideSettings();
+                    cfg.setupDone = false;
+                    cfg.save();
+                    recreate();
+                }
             });
             panel.setPadding(0, topInset, 0, bottomInset);
             panel.setVisibility(View.GONE);
@@ -691,6 +886,7 @@ public class MainActivity extends Activity {
         setHold(false);
         panel.refresh();
         panel.setVisibility(View.VISIBLE);
+        applyBlur();
         panel.setTranslationY(root.getHeight());
         panel.animate().translationY(0f).setDuration(280)
                 .setInterpolator(new DecelerateInterpolator(1.6f)).setUpdateListener(null).start();
@@ -712,7 +908,7 @@ public class MainActivity extends Activity {
         if (!panelVisible()) return;
         panel.animate().translationY(root.getHeight()).setDuration(220)
                 .setInterpolator(new DecelerateInterpolator())
-                .withEndAction(() -> panel.setVisibility(View.GONE)).start();
+                .withEndAction(() -> { panel.setVisibility(View.GONE); applyBlur(); }).start();
     }
 
     private int dp(float v) {
