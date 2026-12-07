@@ -60,6 +60,19 @@ final class AnimConfig {
     boolean gear = true;        // always-visible settings button
     boolean setupDone = false;
     boolean autoCopy = true;
+    // V4
+    static final int F_MUSIC = 1, F_TIMER = 2, F_CLOCK = 4, F_TORCH = 8, F_LOCK = 16, F_BATT = 32, F_NOTIF = 64;
+    int cornerStartDp = 15;     // corner when the zoom starts; grows to cornerDp at full screen
+    boolean glassIcons = true, lens = true, instantTap = true;
+    int volSide = 0;            // 0 left, 1 right
+    int volSize = 100;          // 60..200 %
+    boolean islandOn = true;
+    int islandY = 6, islandW = 104, islandH = 32, islandScale = 100;
+    boolean islandAlways = true;
+    int islandFeat = 127;
+    boolean ballOn = true;
+    int ballSize = 1;           // 0 small, 1 medium, 2 large
+    int ballX = -1, ballY = -1;
     String widgets = "";        // comma separated appWidgetIds
 
     // gestures + original launcher copy
@@ -117,6 +130,23 @@ final class AnimConfig {
         setupDone = sp.getBoolean("setupDone", setupDone);
         autoCopy = sp.getBoolean("autoCopy", autoCopy);
         widgets = sp.getString("widgets", widgets);
+        cornerStartDp = clamp(sp.getInt("cornerStartDp", cornerStartDp), 0, 60);
+        glassIcons = sp.getBoolean("glassIcons", glassIcons);
+        lens = sp.getBoolean("lens", lens);
+        instantTap = sp.getBoolean("instantTap", instantTap);
+        volSide = clamp(sp.getInt("volSide", volSide), 0, 1);
+        volSize = clamp(sp.getInt("volSize", volSize), 60, 200);
+        islandOn = sp.getBoolean("islandOn", islandOn);
+        islandY = clamp(sp.getInt("islandY", islandY), -20, 80);
+        islandW = clamp(sp.getInt("islandW", islandW), 60, 220);
+        islandH = clamp(sp.getInt("islandH", islandH), 20, 60);
+        islandScale = clamp(sp.getInt("islandScale", islandScale), 70, 150);
+        islandAlways = sp.getBoolean("islandAlways", islandAlways);
+        islandFeat = sp.getInt("islandFeat", islandFeat);
+        ballOn = sp.getBoolean("ballOn", ballOn);
+        ballSize = clamp(sp.getInt("ballSize", ballSize), 0, 2);
+        ballX = sp.getInt("ballX", ballX);
+        ballY = sp.getInt("ballY", ballY);
         home = sp.getString("home", null);
         homeFrom = sp.getString("homeFrom", null);
     }
@@ -139,6 +169,14 @@ final class AnimConfig {
                 .putInt("depthStrength", depthStrength).putBoolean("gear", gear)
                 .putBoolean("setupDone", setupDone).putBoolean("autoCopy", autoCopy)
                 .putString("widgets", widgets)
+                .putInt("cornerStartDp", cornerStartDp).putBoolean("glassIcons", glassIcons)
+                .putBoolean("lens", lens).putBoolean("instantTap", instantTap)
+                .putInt("volSide", volSide).putInt("volSize", volSize)
+                .putBoolean("islandOn", islandOn).putInt("islandY", islandY)
+                .putInt("islandW", islandW).putInt("islandH", islandH)
+                .putInt("islandScale", islandScale).putBoolean("islandAlways", islandAlways)
+                .putInt("islandFeat", islandFeat).putBoolean("ballOn", ballOn)
+                .putInt("ballSize", ballSize)
                 .putString("home", home).putString("homeFrom", homeFrom)
                 .apply();
     }
@@ -149,6 +187,7 @@ final class AnimConfig {
         depth = true; depthStrength = 50; gear = true; closeSpeed = 100; origin = 0; level = 2;
         parallel = true; smoother = true; responsive = true; haptics = true;
         columns = 4; iconDp = 56; labels = true; gestureNav = true; swipeUp = true;
+        cornerStartDp = 15; glassIcons = true; lens = true; instantTap = true;
         applyPreset(0);
     }
 
@@ -159,6 +198,11 @@ final class AnimConfig {
         duration = p[0]; response = p[1]; smoothness = p[2];
         cornerDp = p[3]; sizeSmooth = p[4]; posSmooth = p[5];
         save();
+    }
+
+    /** Ball position is saved on its own so a stale copy of the settings can never overwrite it. */
+    void saveBall() {
+        sp.edit().putInt("ballX", ballX).putInt("ballY", ballY).apply();
     }
 
     java.util.List<Integer> widgetIds() {
@@ -193,7 +237,7 @@ final class AnimConfig {
         float d = duration;
         if (smoother) d *= 1.1f;
         if (responsive) d *= 0.92f;
-        if (!open) d *= 0.85f * 100f / closeSpeed;
+        if (!open) d *= 0.7f * 100f / closeSpeed;
         return Math.max(80, (int) d);
     }
 

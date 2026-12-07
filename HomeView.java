@@ -2,6 +2,7 @@ package com.hypermation.launcher;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.os.Build;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
@@ -91,6 +92,14 @@ final class HomeView extends LinearLayout {
                 icon.setLayoutParams(lp);
             }
             label.setVisibility(cfg.labels && !dock ? VISIBLE : GONE);
+            if (cfg.glass && cfg.glassIcons) {
+                int pd = dp(4);
+                icon.setPadding(pd, pd, pd, pd);
+                icon.setBackground(new GlassDrawable(dp(cfg.iconDp * 0.27f), 0x22FFFFFF, cfg.texture, dp(1)));
+            } else {
+                icon.setPadding(0, 0, 0, 0);
+                icon.setBackground(null);
+            }
         }
 
         @Override public void setPressed(boolean pressed) {
@@ -263,6 +272,35 @@ final class HomeView extends LinearLayout {
             bg.setCornerRadius(dp(30));
             dock.setBackground(bg);
         }
+        dock.post(this::applyLens);
+    }
+
+    private static final String LENS = "uniform shader content; uniform float2 size;"
+            + "half4 main(float2 p) {"
+            + "  float2 c = size * 0.5;"
+            + "  float2 q = abs(p - c) - (c - float2(c.y, c.y));"
+            + "  float dist = length(max(q, float2(0.0, 0.0))) / c.y;"
+            + "  float e = smoothstep(0.45, 1.0, dist);"
+            + "  float2 s = p + (c - p) * 0.12 * e;"
+            + "  half4 col = content.eval(s);"
+            + "  col += half4(e * 0.07);"
+            + "  return col;"
+            + "}";
+
+    /** Glass lens: the dock bends the light at its edges (Android 13+). */
+    private void applyLens() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            if (cfg.glass && cfg.lens && dock.getWidth() > 0) {
+                android.graphics.RuntimeShader sh = new android.graphics.RuntimeShader(LENS);
+                sh.setFloatUniform("size", dock.getWidth(), dock.getHeight());
+                dock.setRenderEffect(android.graphics.RenderEffect.createRuntimeShaderEffect(sh, "content"));
+            } else {
+                dock.setRenderEffect(null);
+            }
+        } catch (Throwable t) {
+            dock.setRenderEffect(null);
+        }
     }
 
     interface ScrollListener { void onScroll(float fraction); }
@@ -301,6 +339,7 @@ final class HomeView extends LinearLayout {
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
+        dock.post(this::applyLens);
         fixPages();
     }
 

@@ -22,6 +22,8 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -208,7 +210,7 @@ public class MainActivity extends Activity {
         content.addView(shelf, content.indexOfChild(drawer), sl);
         home.setScrollListener(f -> { scrollFrac = f; pushWallpaperOffset(0f); });
 
-        volume = new VolumeBar(this);
+        volume = new VolumeBar(this, cfg);
         root.addView(volume, new FrameLayout.LayoutParams(-1, -1));
 
         gear = new TextView(this);
@@ -296,6 +298,7 @@ public class MainActivity extends Activity {
         drawer.setBackgroundColor(copyMode() ? (cfg.glass ? 0x99070B14 : 0xF2070B14) : 0);
         applyBlur();
         boostRefresh(false);
+        HyperService.refresh();
     }
 
     private void applyBlur() {
@@ -303,6 +306,9 @@ public class MainActivity extends Activity {
         try {
             boolean on = cfg.glass && (panelVisible() || (copyMode() && drawerOpen));
             getWindow().setBackgroundBlurRadius(on ? (int) (cfg.glassBlur * density / 2f) : 0);
+            float br = cfg.glassBlur * density / 7f;
+            home.setRenderEffect(on && br >= 1f
+                    ? RenderEffect.createBlurEffect(br, br, Shader.TileMode.CLAMP) : null);
         } catch (Throwable ignored) { }
     }
 
@@ -361,6 +367,11 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
+        if (i.getBooleanExtra("drawer", false)) { // from the floating orb: Apps
+            if (panelVisible()) hideSettings();
+            if (copyMode()) setDrawer(true);
+            return;
+        }
         if (Intent.ACTION_MAIN.equals(i.getAction())) { // Home button / home gesture
             if (zoom != null) { // opening or open: turn around, never start the app again
                 if (!closing) playClose();
@@ -613,7 +624,27 @@ public class MainActivity extends Activity {
     }
 
     private void launch(AppItem item, ImageView iv) {
-        if (zoom != null) { // spam tapping: drop the old overlay at once, start fresh
+        if (zoom != null) { // tapped another app while one is opening or closing
+            boolean opening = zooming && !closing && zoom.progress() < 0.9f;
+            if (opening && cfg.instantTap) { // almost nothing visible yet: open the new app right now
+                zoom.release();
+                root.removeView(zoom);
+                zoom = null;
+                if (hiddenIcon != null) hiddenIcon.setAlpha(1f);
+                hiddenIcon = null;
+                zooming = false;
+                pendingClose = false;
+                closing = false;
+                boostRefresh(false);
+                try {
+                    startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                            .setComponent(item.cn)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+                            ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
+                    overridePendingTransition(0, 0);
+                } catch (Exception e) { toastFail(); }
+                return;
+            }
             zoom.release();
             root.removeView(zoom);
             zoom = null;
@@ -770,6 +801,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (setup == null && !panelVisible() && volume.handles(ev)) return true;
         if (setup != null || panelVisible() || zooming || zoom != null) return super.dispatchTouchEvent(ev);
         final boolean cm = copyMode();
         switch (ev.getActionMasked()) {

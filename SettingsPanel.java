@@ -43,6 +43,7 @@ final class SettingsPanel extends FrameLayout {
     private final float d;
     private ScrollView sv;
     private LinearLayout list;
+    private CurveGraph graph;
 
     SettingsPanel(Context c, AnimConfig cfg, Host host) {
         super(c);
@@ -88,7 +89,7 @@ final class SettingsPanel extends FrameLayout {
         head.addView(back);
         head.addView(text("Hypermation", 24, TEXT, true));
         list.addView(head);
-        TextView sub = text("V3 \u2022 Animation, glass, widgets, layout and gestures", 13, SUB, false);
+        TextView sub = text("V4 \u2022 Animation, glass, widgets, layout and gestures", 13, SUB, false);
         sub.setPadding(dp(8), 0, 0, dp(6));
         list.addView(sub);
         addJumpBar();
@@ -118,7 +119,8 @@ final class SettingsPanel extends FrameLayout {
         // ---- shape + smoothing
         label("Shape and smoothing");
         LinearLayout shape = card();
-        seekRow(shape, "Corner radius", 0, 160, cfg.cornerDp, " dp", v -> cfg.cornerDp = v, null);
+        seekRow(shape, "Start corner (small)", 0, 60, cfg.cornerStartDp, " dp", v -> cfg.cornerStartDp = v, null);
+        seekRow(shape, "End corner (full screen)", 0, 160, cfg.cornerDp, " dp", v -> cfg.cornerDp = v, null);
         seekRow(shape, "Smooth size", 0, 100, cfg.sizeSmooth, "%", v -> cfg.sizeSmooth = v, null);
         seekRow(shape, "Smooth position", 0, 100, cfg.posSmooth, "%", v -> cfg.posSmooth = v, null);
         list.addView(shape);
@@ -126,6 +128,8 @@ final class SettingsPanel extends FrameLayout {
         // ---- timing
         label("Timing");
         LinearLayout timing = card();
+        graph = new CurveGraph(getContext(), cfg);
+        timing.addView(graph, new LinearLayout.LayoutParams(-1, -2));
         seekRow(timing, "Duration", 100, 3000, cfg.duration, " ms", v -> cfg.duration = v, null);
         seekRow(timing, "Response", 0, 100, cfg.response, "%", v -> cfg.response = v, null);
         seekRow(timing, "Smoothness", 0, 100, cfg.smoothness, "%", v -> cfg.smoothness = v, null);
@@ -141,6 +145,8 @@ final class SettingsPanel extends FrameLayout {
                 cfg.smoother, v -> { cfg.smoother = v; cfg.save(); });
         switchRow(toggles, "Responsive", "Touch feedback and quicker launch",
                 cfg.responsive, v -> { cfg.responsive = v; cfg.save(); });
+        switchRow(toggles, "Instant open while animating", "Tap another app mid-animation and it opens right away",
+                cfg.instantTap, v -> { cfg.instantTap = v; cfg.save(); });
         switchRow(toggles, "Haptics", "Light vibration on open and long press",
                 cfg.haptics, v -> { cfg.haptics = v; cfg.save(); });
         list.addView(toggles);
@@ -172,6 +178,10 @@ final class SettingsPanel extends FrameLayout {
                 cfg.texture, v -> { cfg.texture = v; cfg.save(); host.onLookChanged(); });
         seekRow(gl, "Background blur", 0, 200, cfg.glassBlur, "", v -> cfg.glassBlur = v,
                 () -> host.onLookChanged());
+        switchRow(gl, "Glass icons", "Glass plate behind every icon",
+                cfg.glassIcons, v -> { cfg.glassIcons = v; layoutChanged(); });
+        switchRow(gl, "Glass lens", "Dock bends light at its edges (Android 13+)",
+                cfg.lens, v -> { cfg.lens = v; cfg.save(); host.onLookChanged(); });
         switchRow(gl, "Settings button", "Always show the gear on the home screen",
                 cfg.gear, v -> { cfg.gear = v; cfg.save(); host.onLookChanged(); });
         list.addView(gl);
@@ -183,6 +193,55 @@ final class SettingsPanel extends FrameLayout {
         switchRow(fp, "iOS volume bar", "Slim glass volume pill while you are on the home screen",
                 cfg.iosVolume, v -> { cfg.iosVolume = v; cfg.save(); });
         list.addView(fp);
+
+        label("Volume bar");
+        LinearLayout vb = card();
+        chipRow(vb, new String[]{"Left", "Right"}, cfg.volSide, 2, i -> { cfg.volSide = i; cfg.save(); });
+        seekRow(vb, "Size", 60, 200, cfg.volSize, "%", v -> cfg.volSize = v, null);
+        vb.addView(text("Drag inside the bar to change volume. Tap the three dots for Volume, "
+                + "Notification and Clock, and slide the bottom bar to set a timer.", 12, SUB, false));
+        list.addView(vb);
+
+        label("Dynamic Island");
+        LinearLayout is = card();
+        TextView en = button("1.  Turn on the Hypermation service (Accessibility)", ACCENT);
+        en.setOnClickListener(v -> openIntent(new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        is.addView(en, rowParams(4));
+        TextView na = button("2.  Allow Notification access (music + alerts)", 0xFF232C3F);
+        na.setOnClickListener(v -> openIntent(new android.content.Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
+        is.addView(na, rowParams(8));
+        switchRow(is, "Dynamic Island", "Around the front camera, over every app",
+                cfg.islandOn, v -> { cfg.islandOn = v; cfg.save(); host.onLookChanged(); });
+        switchRow(is, "Always visible", "Off = only shows when something happens",
+                cfg.islandAlways, v -> { cfg.islandAlways = v; cfg.save(); host.onLookChanged(); });
+        seekRow(is, "Move down / up", -20, 80, cfg.islandY, " dp", v -> cfg.islandY = v, () -> host.onLookChanged());
+        seekRow(is, "Camera width", 60, 220, cfg.islandW, " dp", v -> cfg.islandW = v, () -> host.onLookChanged());
+        seekRow(is, "Camera height", 20, 60, cfg.islandH, " dp", v -> cfg.islandH = v, () -> host.onLookChanged());
+        seekRow(is, "Expanded size", 70, 150, cfg.islandScale, "%", v -> cfg.islandScale = v, () -> host.onLookChanged());
+        String[] fn = {"Music", "Timer", "Clock", "Flashlight", "Face lock / unlock", "Battery", "Notifications"};
+        int[] fb = {AnimConfig.F_MUSIC, AnimConfig.F_TIMER, AnimConfig.F_CLOCK, AnimConfig.F_TORCH,
+                AnimConfig.F_LOCK, AnimConfig.F_BATT, AnimConfig.F_NOTIF};
+        for (int i = 0; i < fn.length; i++) {
+            final int bit = fb[i];
+            switchRow(is, fn[i], "Show in the island", (cfg.islandFeat & bit) != 0, v -> {
+                cfg.islandFeat = v ? (cfg.islandFeat | bit) : (cfg.islandFeat & ~bit);
+                cfg.save();
+                host.onLookChanged();
+            });
+        }
+        is.addView(text("Tap the island to open it, swipe it sideways to change page. The lock page shows "
+                + "your lock state; Android does not let apps read the real face scan.", 12, SUB, false));
+        list.addView(is);
+
+        label("Floating orb");
+        LinearLayout fb2 = card();
+        switchRow(fb2, "Floating orb", "Drag it anywhere. Tap for the action ring (needs the service above)",
+                cfg.ballOn, v -> { cfg.ballOn = v; cfg.save(); host.onLookChanged(); });
+        chipRow(fb2, new String[]{"Small", "Medium", "Large"}, cfg.ballSize, 3, i -> {
+            cfg.ballSize = i; cfg.save(); host.onLookChanged(); });
+        fb2.addView(text("Ring: Home, Back, Recents, Control center, Alerts, Screenshot, Freeze 0.2s, "
+                + "Record, Lock, Apps.", 12, SUB, false));
+        list.addView(fb2);
 
         label("Widgets");
         LinearLayout wd = card();
@@ -282,8 +341,8 @@ final class SettingsPanel extends FrameLayout {
 
     /** Sticky-looking row of big chips that jump to a section. */
     private void addJumpBar() {
-        final String[] names = {"Animation", "Timing", "Glass", "Widgets", "Layout", "Gestures", "Launcher"};
-        final String[] keys = {"APP ANIMATION", "TIMING", "LIQUID GLASS", "WIDGETS", "LAYOUT", "GESTURE BAR", "ORIGINAL LAUNCHER"};
+        final String[] names = {"Animation", "Timing", "Glass", "Volume", "Island", "Orb", "Widgets", "Layout", "Gestures", "Launcher"};
+        final String[] keys = {"APP ANIMATION", "TIMING", "LIQUID GLASS", "VOLUME BAR", "DYNAMIC ISLAND", "FLOATING ORB", "WIDGETS", "LAYOUT", "GESTURE BAR", "ORIGINAL LAUNCHER"};
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(getContext());
         hs.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(getContext());
@@ -403,6 +462,7 @@ final class SettingsPanel extends FrameLayout {
             @Override public void onProgressChanged(SeekBar s, int p, boolean user) {
                 val.setText((p + min) + unit);
                 set.accept(p + min);
+                if (graph != null) graph.invalidate();
             }
             @Override public void onStartTrackingTouch(SeekBar s) { }
             @Override public void onStopTrackingTouch(SeekBar s) {

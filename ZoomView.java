@@ -35,7 +35,7 @@ final class ZoomView extends View {
     ZoomView(Context c) {
         super(c);
         scrim.setColor(Color.BLACK);
-        setClickable(true); // swallow touches while the overlay exists
+        setClickable(false); // taps go through, so you can open another app at any moment
     }
 
     void prepare(Drawable ic, int col, RectF originRect, AnimConfig cfg, View depthTarget) {
@@ -49,7 +49,8 @@ final class ZoomView extends View {
         sizeAmt = cfg.sizeSmooth / 100f;
         posAmt = cfg.posSmooth / 100f;
         float density = getResources().getDisplayMetrics().density;
-        cornerStart = Math.min(from.width(), from.height()) * 0.24f;
+        cornerStart = Math.min(cfg.cornerStartDp * density,
+                Math.min(from.width(), from.height()) / 2f);
         cornerEnd = cfg.endCorner(density);
         p = 0f;
     }
@@ -103,6 +104,8 @@ final class ZoomView extends View {
         anim = a;
         a.start();
     }
+
+    float progress() { return clamp(p); }
 
     boolean hasLaunched() { return launched; }
 
