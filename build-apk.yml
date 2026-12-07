@@ -1,0 +1,53 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Arrange Android project (flat files -> Gradle layout)
+        run: |
+          set -e
+          mkdir -p app/src/main/java/com/hypermation/launcher
+          mkdir -p app/src/main/res/mipmap-xxxhdpi
+          cp *.java app/src/main/java/com/hypermation/launcher/
+          cp AndroidManifest.xml app/src/main/AndroidManifest.xml
+          cp app.gradle app/build.gradle
+          cp logo.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          if [ -f hyper.keystore ]; then
+            cp hyper.keystore app/hyper.keystore
+          else
+            keytool -genkeypair -keystore app/hyper.keystore -storepass hyper1234 -keypass hyper1234 \
+              -alias hyper -keyalg RSA -keysize 2048 -validity 36500 \
+              -dname "CN=Hypermation,O=Hypermation,C=US"
+          fi
+
+      - name: Build signed APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/release/app-release.apk hypermation.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypermation-apk
+          path: hypermation.apk
