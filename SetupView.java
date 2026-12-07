@@ -98,15 +98,15 @@ final class SetupView extends FrameLayout {
         next.setText(page == PAGES - 1 ? "Start Hypermation" : "Next");
         switch (page) {
             case 0:
-                head("Hypermation", "Every app opens and closes with motion that feels alive.");
-                para("Liquid Glass \u2022 120 fps \u2022 Widgets \u2022 3D depth \u2022 iOS volume bar");
+                head("Hypermation V5", "A redesigned home experience with RS motion, Liquid Glass and fast app search.");
+                para("RS animation  •  Liquid Glass  •  Home Edit Mode  •  App search  •  Widgets  •  3D depth");
                 break;
             case 1:
-                head("Make it your home", "Set Hypermation as the Home app so the Home button and gestures use it.");
+                head("Make it your home", "Choose Hypermation as your Home app to use the new pages, dock, drawer and gestures.");
                 action("Choose Home app", host::onChooseHome);
                 break;
             case 2:
-                head("Copy your launcher", "Brings over your dock, app positions and layout automatically.");
+                head("Bring your layout", "Copy supported dock and app positions, then customize them in Home Edit Mode.");
                 final TextView[] ref = new TextView[1];
                 ref[0] = action(cfg.autoCopy ? "Copy automatically  \u2713" : "Copy automatically", () -> {
                     cfg.autoCopy = true;
@@ -116,7 +116,7 @@ final class SetupView extends FrameLayout {
                 });
                 break;
             default:
-                head("Pick your motion", "You can change everything later in Settings.");
+                head("Pick your motion", "Choose a starting animation style. Every RS timing and corner setting can be customized later.");
                 for (int i = 0; i < 4; i++) {
                     final int idx = i == 0 ? 0 : i == 1 ? 1 : i == 2 ? 5 : 9;
                     action(AnimConfig.STYLES[idx] + (cfg.style == idx ? "  \u2713" : ""), () -> {

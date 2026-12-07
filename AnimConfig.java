@@ -15,11 +15,11 @@ final class AnimConfig {
 
     /** "Open like" presets: duration, response, smoothness, corner dp, size smooth, position smooth. */
     private static final int[][] PRESETS = {
-            {420, 50, 40, 30, 50, 50}, // HyperOS
+            {420, 50, 40, 25, 50, 50}, // HyperOS
             {480, 60, 30, 40, 40, 60}, // iOS
             {380, 45, 50, 26, 60, 40}, // OneUI
             {400, 55, 45, 28, 50, 50}, // Pixel
-            {300, 40, 20, 0, 20, 20},  // Classic
+            {300, 40, 20, 15, 20, 20}, // Classic
             {460, 55, 70, 34, 70, 70}, // Fluid
             {520, 65, 25, 36, 30, 40}, // Bounce
             {260, 70, 30, 20, 40, 40}, // Snappy
@@ -33,7 +33,7 @@ final class AnimConfig {
     int duration = 420;      // ms, 150..900
     int response = 50;       // 0..100
     int smoothness = 40;     // 0..100
-    int cornerDp = 30;       // 0..80
+    int cornerDp = 25;       // 15..150 dp
     int sizeSmooth = 50;     // 0..100
     int posSmooth = 50;      // 0..100
     int closeSpeed = 100;    // 50..150 %
@@ -48,6 +48,16 @@ final class AnimConfig {
     int columns = 4;
     int iconDp = 56;
     boolean labels = true;
+
+    // V5 home editing, dock and RS launch tuning. Existing V4 keys remain unchanged.
+    boolean dockBackground = true;
+    int dockCornerDp = 44;       // 15..150 dp
+    int dockOpacity = 55;        // 10..100 percent
+    int dockTint = 0;            // 0 glass, 1 bright, 2 blue
+    int rsLaunchAt = 55;         // percent of the open animation before launch
+    boolean autoColor = true;
+    int widgetWidthDp = 220;
+    int widgetHeightDp = 140;
 
     // V3 look + extras
     boolean glass = true;       // Liquid Glass
@@ -103,7 +113,7 @@ final class AnimConfig {
         duration = clamp(sp.getInt("duration", duration), 100, 3000);
         response = sp.getInt("response", response);
         smoothness = sp.getInt("smoothness", smoothness);
-        cornerDp = clamp(sp.getInt("cornerDp", cornerDp), 0, 160);
+        cornerDp = clamp(sp.getInt("cornerDp", cornerDp), 15, 150);
         sizeSmooth = sp.getInt("sizeSmooth", sizeSmooth);
         posSmooth = sp.getInt("posSmooth", posSmooth);
         closeSpeed = clamp(sp.getInt("closeSpeed", closeSpeed), 25, 300);
@@ -116,6 +126,14 @@ final class AnimConfig {
         columns = clamp(sp.getInt("columns", columns), 3, 8);
         iconDp = clamp(sp.getInt("iconDp", iconDp), 32, 110);
         labels = sp.getBoolean("labels", labels);
+        dockBackground = sp.getBoolean("dockBackground", dockBackground);
+        dockCornerDp = clamp(sp.getInt("dockCornerDp", dockCornerDp), 15, 150);
+        dockOpacity = clamp(sp.getInt("dockOpacity", dockOpacity), 10, 100);
+        dockTint = clamp(sp.getInt("dockTint", dockTint), 0, 2);
+        rsLaunchAt = clamp(sp.getInt("rsLaunchAt", rsLaunchAt), 0, 100);
+        autoColor = sp.getBoolean("autoColor", autoColor);
+        widgetWidthDp = clamp(sp.getInt("widgetWidthDp", widgetWidthDp), 120, 360);
+        widgetHeightDp = clamp(sp.getInt("widgetHeightDp", widgetHeightDp), 90, 280);
         gestureNav = sp.getBoolean("gestureNav", gestureNav);
         swipeUp = sp.getBoolean("swipeUp", swipeUp);
         useCopy = sp.getBoolean("useCopy", useCopy);
@@ -160,7 +178,11 @@ final class AnimConfig {
                 .putInt("closeSpeed", closeSpeed).putInt("origin", origin).putInt("level", level)
                 .putBoolean("parallel", parallel).putBoolean("smoother", smoother)
                 .putBoolean("responsive", responsive).putBoolean("haptics", haptics)
-                .putInt("columns", columns).putInt("iconDp", iconDp).putBoolean("labels", labels)
+                                .putInt("columns", columns).putInt("iconDp", iconDp).putBoolean("labels", labels)
+                .putBoolean("dockBackground", dockBackground).putInt("dockCornerDp", dockCornerDp)
+                .putInt("dockOpacity", dockOpacity).putInt("dockTint", dockTint)
+                .putInt("rsLaunchAt", rsLaunchAt).putBoolean("autoColor", autoColor)
+                .putInt("widgetWidthDp", widgetWidthDp).putInt("widgetHeightDp", widgetHeightDp)
                 .putBoolean("gestureNav", gestureNav).putBoolean("swipeUp", swipeUp)
                 .putBoolean("useCopy", useCopy)
                 .putBoolean("glass", glass).putBoolean("texture", texture)
@@ -187,6 +209,8 @@ final class AnimConfig {
         depth = true; depthStrength = 50; gear = true; closeSpeed = 100; origin = 0; level = 2;
         parallel = true; smoother = true; responsive = true; haptics = true;
         columns = 4; iconDp = 56; labels = true; gestureNav = true; swipeUp = true;
+        dockBackground = true; dockCornerDp = 44; dockOpacity = 55; dockTint = 0;
+        rsLaunchAt = 55; autoColor = true; widgetWidthDp = 220; widgetHeightDp = 140;
         cornerStartDp = 15; glassIcons = true; lens = true; instantTap = true;
         applyPreset(0);
     }
@@ -221,6 +245,18 @@ final class AnimConfig {
     void removeWidget(int id) {
         StringBuilder sb = new StringBuilder();
         for (int w : widgetIds()) if (w != id) sb.append(sb.length() > 0 ? "," : "").append(w);
+        widgets = sb.toString();
+        save();
+    }
+
+    void moveWidget(int id, int delta) {
+        java.util.ArrayList<Integer> ids = new java.util.ArrayList<>(widgetIds());
+        int at = ids.indexOf(id);
+        int to = at + delta;
+        if (at < 0 || to < 0 || to >= ids.size()) return;
+        java.util.Collections.swap(ids, at, to);
+        StringBuilder sb = new StringBuilder();
+        for (int value : ids) sb.append(sb.length() > 0 ? "," : "").append(value);
         widgets = sb.toString();
         save();
     }

@@ -2,6 +2,7 @@ package com.hypermation.launcher;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ClipData;
 import android.os.Build;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
@@ -36,6 +37,10 @@ final class HomeView extends LinearLayout {
     interface Host {
         void onOpen(MainActivity.AppItem it, ImageView iconView);
         void onMenu(MainActivity.AppItem it);
+        void onLayoutEdited(String json);
+        void onWallpaper();
+        void onAddApp();
+        void onUninstall(String componentName);
     }
 
     // ------------------------------------------------------------ icon cell
@@ -109,6 +114,12 @@ final class HomeView extends LinearLayout {
                 animate().scaleX(s).scaleY(s).setDuration(pressed ? 90 : 140).start();
             }
         }
+    }
+
+    private static final class CellTag {
+        int x, y;
+        final JSONObject item;
+        CellTag(int x, int y, JSONObject item) { this.x = x; this.y = y; this.item = item; }
     }
 
     // --------------------------------------------------------------- folder icon
@@ -200,8 +211,8 @@ final class HomeView extends LinearLayout {
             int ch = (b - t) / rows;
             for (int i = 0; i < getChildCount(); i++) {
                 View v = getChildAt(i);
-                int[] xy = (int[]) v.getTag();
-                v.layout(xy[0] * cw, xy[1] * ch, (xy[0] + 1) * cw, (xy[1] + 1) * ch);
+                CellTag xy = (CellTag) v.getTag();
+                v.layout(xy.x * cw, xy.y * ch, (xy.x + 1) * cw, (xy.y + 1) * ch);
             }
         }
     }
@@ -215,6 +226,10 @@ final class HomeView extends LinearLayout {
     private final LinearLayout pages;
     private final LinearLayout dock;
     private final TextView dots;
+    private final LinearLayout editBar;
+    private final TextView removeTarget;
+    private JSONObject homeModel;
+    private boolean editMode;
     private int pageCount = 1;
     private int cols = 4;
     private int rows = 5;
@@ -240,6 +255,64 @@ final class HomeView extends LinearLayout {
         dots.setTypeface(Typeface.DEFAULT_BOLD);
         addView(dots, new LinearLayout.LayoutParams(-1, -2));
 
+        editBar = new LinearLayout(c);
+        editBar.setOrientation(HORIZONTAL);
+        editBar.setGravity(Gravity.CENTER_VERTICAL);
+        editBar.setPadding(dp(10), dp(7), dp(10), dp(7));
+        editBar.setBackground(new GlassDrawable(dp(20), 0x552F7BFF, true, dp(1)));
+        TextView editLabel = new TextView(c);
+        editLabel.setText("EDIT HOME  ·  Drag icons to rearrange");
+        editLabel.setTextColor(Color.WHITE);
+        editLabel.setTextSize(12);
+        editLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        editBar.addView(editLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView addApp = editAction("Add App");
+        addApp.setOnClickListener(v -> host.onAddApp());
+        editBar.addView(addApp);
+        TextView wallpaper = editAction("Wallpaper");
+        wallpaper.setOnClickListener(v -> host.onWallpaper());
+        editBar.addView(wallpaper);
+        TextView uninstall = editAction("Uninstall");
+        uninstall.setTextColor(0xFFFF8A80);
+        uninstall.setOnDragListener((v, event) -> {
+            if (event.getAction() == android.view.DragEvent.ACTION_DRAG_STARTED)
+                return event.getLocalState() instanceof IconCell;
+            if (event.getAction() == android.view.DragEvent.ACTION_DROP) {
+                View source = (View) event.getLocalState();
+                if (source.getTag() instanceof CellTag) {
+                    CellTag tag = (CellTag) source.getTag();
+                    host.onUninstall(tag.item.optString("c"));
+                    return true;
+                }
+            }
+            return true;
+        });
+        editBar.addView(uninstall);
+        removeTarget = editAction("Remove");
+        removeTarget.setTextColor(0xFFFFB4AB);
+        removeTarget.setOnDragListener((v, event) -> {
+            if (event.getAction() == android.view.DragEvent.ACTION_DRAG_STARTED)
+                return event.getLocalState() instanceof IconCell;
+            if (event.getAction() == android.view.DragEvent.ACTION_DROP) {
+                View source = (View) event.getLocalState();
+                if (source.getTag() instanceof CellTag && source.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) source.getParent()).removeView(source);
+                    removeEmptyPages();
+                    persistEditedHome();
+                    return true;
+                }
+            }
+            return true;
+        });
+        editBar.addView(removeTarget);
+        TextView done = editAction("Done");
+        done.setOnClickListener(v -> setEditMode(false));
+        editBar.addView(done);
+        editBar.setVisibility(GONE);
+        LinearLayout.LayoutParams ebp = new LinearLayout.LayoutParams(-1, -2);
+        ebp.setMargins(dp(12), dp(4), dp(12), dp(2));
+        addView(editBar, ebp);
+
         dock = new LinearLayout(c);
         dock.setOrientation(HORIZONTAL);
         dock.setGravity(Gravity.CENTER_VERTICAL);
@@ -262,15 +335,81 @@ final class HomeView extends LinearLayout {
         return (int) (v * d + 0.5f);
     }
 
+    private TextView editAction(String label) {
+        TextView t = new TextView(getContext());
+        t.setText(label);
+        t.setTextSize(12);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(9), dp(8), dp(9), dp(8));
+        return t;
+    }
+
+    private void setEditMode(boolean on) {
+        editMode = on;
+        editBar.setVisibility(on ? VISIBLE : GONE);
+        if (on) {
+            editBar.setAlpha(0f);
+            editBar.animate().alpha(1f).setDuration(160).start();
+        }
+        for (int p = 0; p < pages.getChildCount(); p++) {
+            ViewGroup page = (ViewGroup) pages.getChildAt(p);
+            for (int i = 0; i < page.getChildCount(); i++) {
+                View v = page.getChildAt(i);
+                v.animate().scaleX(on ? 0.96f : 1f).scaleY(on ? 0.96f : 1f).setDuration(130).start();
+            }
+        }
+    }
+
+    private void persistEditedHome() {
+        if (homeModel == null) return;
+        try {
+            JSONArray newPages = new JSONArray();
+            for (int p = 0; p < pages.getChildCount(); p++) {
+                ViewGroup page = (ViewGroup) pages.getChildAt(p);
+                JSONArray items = new JSONArray();
+                for (int i = 0; i < page.getChildCount(); i++) {
+                    View v = page.getChildAt(i);
+                    if (v.getTag() instanceof CellTag) {
+                        CellTag tag = (CellTag) v.getTag();
+                        tag.item.put("x", tag.x);
+                        tag.item.put("y", tag.y);
+                        items.put(tag.item);
+                    }
+                }
+                if (items.length() > 0) newPages.put(items);
+            }
+            homeModel.put("pages", newPages);
+            JSONArray newDock = new JSONArray();
+            for (int i = 0; i < dock.getChildCount(); i++) {
+                View v = dock.getChildAt(i);
+                if (v.getTag() instanceof CellTag) newDock.put(((CellTag) v.getTag()).item);
+            }
+            homeModel.put("dock", newDock);
+            dock.setVisibility(dock.getChildCount() > 0 ? VISIBLE : GONE);
+            pageCount = pages.getChildCount();
+            updateDots();
+            host.onLayoutEdited(homeModel.toString());
+        } catch (Exception ignored) { }
+    }
+
     /** Dock background: Liquid Glass or the plain translucent pill. */
     void applyDockLook() {
-        if (cfg.glass) {
-            dock.setBackground(new GlassDrawable(dp(32), 0x30FFFFFF, cfg.texture, dp(1.2f)));
+        if (!cfg.dockBackground) {
+            dock.setBackground(null);
         } else {
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0x40FFFFFF);
-            bg.setCornerRadius(dp(30));
-            dock.setBackground(bg);
+            int alpha = Math.max(10, Math.min(255, Math.round(0x80 * cfg.dockOpacity / 100f)));
+            int tint = cfg.dockTint == 1 ? 0xFFFFFFFF : (cfg.dockTint == 2 ? 0xFF4D8DFF : 0xFFFFFFFF);
+            tint = (tint & 0x00FFFFFF) | (alpha << 24);
+            if (cfg.glass) {
+                dock.setBackground(new GlassDrawable(dp(cfg.dockCornerDp), tint, cfg.texture, dp(1.2f)));
+            } else {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(tint);
+                bg.setCornerRadius(dp(cfg.dockCornerDp));
+                dock.setBackground(bg);
+            }
         }
         dock.post(this::applyLens);
     }
@@ -362,6 +501,89 @@ final class HomeView extends LinearLayout {
         dots.setText(sb.toString().trim());
     }
 
+    private Page createPage() {
+        Page page = new Page(getContext());
+        page.setClickable(true);
+        page.setOnLongClickListener(v -> { if (!editMode) setEditMode(true); return true; });
+        page.setOnDragListener((v, event) -> {
+            if (event.getAction() == android.view.DragEvent.ACTION_DRAG_STARTED)
+                return event.getLocalState() instanceof IconCell;
+            if (event.getAction() == android.view.DragEvent.ACTION_DROP) {
+                IconCell source = (IconCell) event.getLocalState();
+                if (!(source.getTag() instanceof CellTag)) return false;
+                int tx = Math.max(0, Math.min(cols - 1, (int) (event.getX() / Math.max(1, v.getWidth() / (float) cols))));
+                int ty = Math.max(0, Math.min(rows - 1, (int) (event.getY() / Math.max(1, v.getHeight() / (float) rows))));
+                CellTag sourceTag = (CellTag) source.getTag();
+                View target = null;
+                for (int k = 0; k < ((ViewGroup) v).getChildCount(); k++) {
+                    View candidate = ((ViewGroup) v).getChildAt(k);
+                    if (candidate != source && candidate.getTag() instanceof CellTag) {
+                        CellTag ct = (CellTag) candidate.getTag();
+                        if (ct.x == tx && ct.y == ty) { target = candidate; break; }
+                    }
+                }
+                int oldX = sourceTag.x, oldY = sourceTag.y;
+                ViewGroup targetPage = (ViewGroup) v;
+                if (target != null) {
+                    CellTag targetTag = (CellTag) target.getTag();
+                    if (source.getParent() instanceof Page) {
+                        targetTag.x = oldX; targetTag.y = oldY;
+                    } else {
+                        int[] free = findFreeSlot(targetPage, target);
+                        if (free[0] >= 0) {
+                            targetTag.x = free[0]; targetTag.y = free[1];
+                        } else {
+                            // A full page has no spare cell for the displaced icon.
+                            // Move it to a fresh page instead of overlapping another app.
+                            Page overflow = createPage();
+                            pages.addView(overflow, new LinearLayout.LayoutParams(pageWidth(), -1));
+                            targetPage.removeView(target);
+                            overflow.addView(target);
+                            targetTag.x = 0; targetTag.y = 0;
+                        }
+                    }
+                }
+                if (source.getParent() != targetPage) {
+                    if (source.getParent() instanceof ViewGroup)
+                        ((ViewGroup) source.getParent()).removeView(source);
+                    targetPage.addView(source);
+                }
+                sourceTag.x = tx; sourceTag.y = ty;
+                source.requestLayout();
+                targetPage.requestLayout();
+                removeEmptyPages();
+                persistEditedHome();
+                return true;
+            }
+            return true;
+        });
+        return page;
+    }
+
+    private int[] findFreeSlot(ViewGroup page, View excluded) {
+        boolean[][] used = new boolean[rows][cols];
+        for (int i = 0; i < page.getChildCount(); i++) {
+            View child = page.getChildAt(i);
+            if (child == excluded || !(child.getTag() instanceof CellTag)) continue;
+            CellTag tag = (CellTag) child.getTag();
+            if (tag.x >= 0 && tag.x < cols && tag.y >= 0 && tag.y < rows) used[tag.y][tag.x] = true;
+        }
+        for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++)
+            if (!used[y][x]) return new int[]{x, y};
+        return new int[]{-1, -1};
+    }
+
+    private void removeEmptyPages() {
+        for (int i = pages.getChildCount() - 1; i >= 0; i--) {
+            if (((ViewGroup) pages.getChildAt(i)).getChildCount() == 0)
+                pages.removeViewAt(i);
+        }
+        if (pages.getChildCount() == 0)
+            pages.addView(createPage(), new LinearLayout.LayoutParams(pageWidth(), -1));
+        pageCount = pages.getChildCount();
+        updateDots();
+    }
+
     /** (Re)builds pages + dock. map: component name -> installed app. Items that are gone are skipped. */
     void bind(String json, Map<String, MainActivity.AppItem> map) {
         pages.removeAllViews();
@@ -369,12 +591,13 @@ final class HomeView extends LinearLayout {
         pageCount = 0;
         try {
             JSONObject o = new JSONObject(json);
+            homeModel = o;
             cols = Math.max(3, Math.min(8, o.optInt("cols", 4)));
             rows = Math.max(3, Math.min(10, o.optInt("rows", 5)));
             JSONArray pg = o.optJSONArray("pages");
             if (pg != null) {
                 for (int i = 0; i < pg.length(); i++) {
-                    Page page = new Page(getContext());
+                    Page page = createPage();
                     JSONArray items = pg.getJSONArray(i);
                     for (int j = 0; j < items.length(); j++) {
                         JSONObject it = items.getJSONObject(j);
@@ -382,7 +605,7 @@ final class HomeView extends LinearLayout {
                         if (cell == null) continue;
                         int x = Math.max(0, Math.min(cols - 1, it.optInt("x")));
                         int y = Math.max(0, Math.min(rows - 1, it.optInt("y")));
-                        cell.setTag(new int[]{x, y});
+                        cell.setTag(new CellTag(x, y, it));
                         page.addView(cell);
                     }
                     if (page.getChildCount() > 0) {
@@ -394,17 +617,48 @@ final class HomeView extends LinearLayout {
             JSONArray dk = o.optJSONArray("dock");
             if (dk != null) {
                 for (int i = 0; i < dk.length(); i++) {
-                    IconCell cell = makeCell(dk.getJSONObject(i), map, true);
-                    if (cell != null) dock.addView(cell, new LinearLayout.LayoutParams(0, -2, 1f));
+                    JSONObject dockItem = dk.getJSONObject(i);
+                    IconCell cell = makeCell(dockItem, map, true);
+                    if (cell != null) {
+                        cell.setTag(new CellTag(dock.getChildCount(), 0, dockItem));
+                        dock.addView(cell, new LinearLayout.LayoutParams(0, -2, 1f));
+                    }
                 }
             }
         } catch (Exception ignored) {
         }
         if (pageCount == 0) {
-            pages.addView(new Page(getContext()), new LinearLayout.LayoutParams(pageWidth(), -1));
+            pages.addView(createPage(), new LinearLayout.LayoutParams(pageWidth(), -1));
             pageCount = 1;
         }
         dock.setVisibility(dock.getChildCount() > 0 ? VISIBLE : GONE);
+        dock.setOnLongClickListener(v -> { if (!editMode) setEditMode(true); return true; });
+        dock.setOnDragListener((v, event) -> {
+            if (event.getAction() == android.view.DragEvent.ACTION_DRAG_STARTED)
+                return event.getLocalState() instanceof IconCell
+                        && ((View) event.getLocalState()).getTag() instanceof CellTag;
+            if (event.getAction() == android.view.DragEvent.ACTION_DROP) {
+                IconCell source = (IconCell) event.getLocalState();
+                if (!(source.getTag() instanceof CellTag)) return false;
+                int count = dock.getChildCount();
+                int slot = Math.max(0, Math.min(count,
+                        (int) (event.getX() / Math.max(1f, dock.getWidth() / (float) (count + 1)))));
+                if (source.getParent() instanceof ViewGroup) ((ViewGroup) source.getParent()).removeView(source);
+                int insert = Math.min(slot, dock.getChildCount());
+                dock.addView(source, insert, new LinearLayout.LayoutParams(0, -2, 1f));
+                for (int i = 0; i < dock.getChildCount(); i++) {
+                    View child = dock.getChildAt(i);
+                    if (child.getTag() instanceof CellTag) {
+                        CellTag tag = (CellTag) child.getTag();
+                        tag.x = i; tag.y = 0;
+                    }
+                }
+                removeEmptyPages();
+                persistEditedHome();
+                return true;
+            }
+            return true;
+        });
         lastDot = -1;
         updateDots();
     }
@@ -420,7 +674,17 @@ final class HomeView extends LinearLayout {
             cell.setOnClickListener(v -> host.onOpen(a, cell.icon));
             cell.setOnLongClickListener(v -> {
                 if (cfg.haptics) v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                host.onMenu(a);
+                if (!editMode) {
+                    // Normal long-press opens the app action menu. Enter Edit Mode by
+                    // holding an empty part of the home screen, then long-press to drag.
+                    host.onMenu(a);
+                } else {
+                    ClipData data = ClipData.newPlainText("hypermation-home-app", a.cn.flattenToString());
+                    if (Build.VERSION.SDK_INT >= 24)
+                        v.startDragAndDrop(data, new View.DragShadowBuilder(v), v, 0);
+                    else
+                        v.startDrag(data, new View.DragShadowBuilder(v), v, 0);
+                }
                 return true;
             });
             return cell;
@@ -444,6 +708,19 @@ final class HomeView extends LinearLayout {
             cell.bind(new FolderDrawable(icons), name);
             cell.setClickable(true);
             cell.setOnClickListener(v -> showFolder(name, kids, cell));
+            cell.setOnLongClickListener(v -> {
+                if (cfg.haptics) v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                if (!editMode) {
+                    setEditMode(true);
+                } else {
+                    ClipData data = ClipData.newPlainText("hypermation-home-folder", name);
+                    if (Build.VERSION.SDK_INT >= 24)
+                        v.startDragAndDrop(data, new View.DragShadowBuilder(v), v, 0);
+                    else
+                        v.startDrag(data, new View.DragShadowBuilder(v), v, 0);
+                }
+                return true;
+            });
             return cell;
         }
         return null;

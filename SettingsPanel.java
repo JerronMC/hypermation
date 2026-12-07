@@ -7,6 +7,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.app.AlertDialog;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -89,7 +90,7 @@ final class SettingsPanel extends FrameLayout {
         head.addView(back);
         head.addView(text("Hypermation", 24, TEXT, true));
         list.addView(head);
-        TextView sub = text("V4 \u2022 Animation, glass, widgets, layout and gestures", 13, SUB, false);
+        TextView sub = text("V5 \u2022 RS motion, Liquid Glass, custom home editing, search and widgets", 13, SUB, false);
         sub.setPadding(dp(8), 0, 0, dp(6));
         list.addView(sub);
         addJumpBar();
@@ -120,7 +121,7 @@ final class SettingsPanel extends FrameLayout {
         label("Shape and smoothing");
         LinearLayout shape = card();
         seekRow(shape, "Start corner (small)", 0, 60, cfg.cornerStartDp, " dp", v -> cfg.cornerStartDp = v, null);
-        seekRow(shape, "End corner (full screen)", 0, 160, cfg.cornerDp, " dp", v -> cfg.cornerDp = v, null);
+        seekRow(shape, "End corner (full screen)", 15, 150, cfg.cornerDp, " dp", v -> cfg.cornerDp = v, null);
         seekRow(shape, "Smooth size", 0, 100, cfg.sizeSmooth, "%", v -> cfg.sizeSmooth = v, null);
         seekRow(shape, "Smooth position", 0, 100, cfg.posSmooth, "%", v -> cfg.posSmooth = v, null);
         list.addView(shape);
@@ -136,10 +137,19 @@ final class SettingsPanel extends FrameLayout {
         seekRow(timing, "Close speed", 25, 300, cfg.closeSpeed, "%", v -> cfg.closeSpeed = v, null);
         list.addView(timing);
 
+        label("RS animation engine");
+        LinearLayout rs = card();
+        seekRow(rs, "App launch phase", 0, 100, cfg.rsLaunchAt, "%", v -> cfg.rsLaunchAt = v, null);
+        switchRow(rs, "Automatic launch color correction", "Balances the icon-derived animation color for a clearer surface",
+                cfg.autoColor, v -> { cfg.autoColor = v; cfg.save(); });
+        rs.addView(text("RS stages: Started → App Open → Almost → Done. With Parallel Animation on, 0% launches immediately and 100% waits for the animation to finish. With it off, the app launches after the animation.",
+                12, SUB, false));
+        list.addView(rs);
+
         // ---- behavior
         label("Behavior");
         LinearLayout toggles = card();
-        switchRow(toggles, "Parallel Animation", "Open the app while the animation plays",
+        switchRow(toggles, "Parallel Animation", "When on, use the RS launch phase during the animation; when off, launch after it finishes",
                 cfg.parallel, v -> { cfg.parallel = v; cfg.save(); });
         switchRow(toggles, "Smoother", "Softer motion and higher refresh rate",
                 cfg.smoother, v -> { cfg.smoother = v; cfg.save(); });
@@ -168,6 +178,21 @@ final class SettingsPanel extends FrameLayout {
         switchRow(lay, "App names", "Show labels under icons",
                 cfg.labels, v -> { cfg.labels = v; layoutChanged(); });
         list.addView(lay);
+
+        label("Home screen and dock");
+        LinearLayout dock = card();
+        switchRow(dock, "Dock background", "Show or hide the translucent bottom dock surface",
+                cfg.dockBackground, v -> { cfg.dockBackground = v; cfg.save(); host.onLookChanged(); });
+        seekRow(dock, "Dock corner radius", 15, 150, cfg.dockCornerDp, " dp",
+                v -> cfg.dockCornerDp = v, () -> host.onLookChanged());
+        seekRow(dock, "Dock background opacity", 10, 100, cfg.dockOpacity, "%",
+                v -> cfg.dockOpacity = v, () -> host.onLookChanged());
+        chipRow(dock, new String[]{"Glass", "Bright", "Blue"}, cfg.dockTint, 3, i -> {
+            cfg.dockTint = i; cfg.save(); host.onLookChanged();
+        });
+        dock.addView(text("Hold an empty area of the home screen to enter Edit Mode. Hold an app once to enter Edit Mode, then hold and drag it to reposition. Drag it to Remove to remove it from the home layout without uninstalling it.",
+                12, SUB, false));
+        list.addView(dock);
 
         // ---- V3: look
         label("Liquid Glass");
@@ -210,6 +235,16 @@ final class SettingsPanel extends FrameLayout {
         TextView na = button("2.  Allow Notification access (music + alerts)", 0xFF232C3F);
         na.setOnClickListener(v -> openIntent(new android.content.Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
         is.addView(na, rowParams(8));
+        TextView restricted = button("Fix “App was denied access”", 0xFF232C3F);
+        restricted.setOnClickListener(v -> new AlertDialog.Builder(getContext())
+                .setTitle("Allow Hypermation's restricted settings")
+                .setMessage("Some Android versions block Accessibility or notification access for apps installed outside an app store. Android requires you to approve this manually:\n\n1. Open Hypermation App info below.\n2. Open the menu (⋮) and choose Allow restricted settings, if Android shows that option.\n3. Return to Settings → Accessibility → Downloaded apps and enable Hypermation.\n4. For notifications, also enable Hypermation in Notification access.\n\nThis launcher cannot grant these protected permissions itself.")
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Open App info", (d, w) -> openIntent(new android.content.Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:" + getContext().getPackageName()))))
+                .show());
+        is.addView(restricted, rowParams(8));
         switchRow(is, "Dynamic Island", "Around the front camera, over every app",
                 cfg.islandOn, v -> { cfg.islandOn = v; cfg.save(); host.onLookChanged(); });
         switchRow(is, "Always visible", "Off = only shows when something happens",
@@ -248,7 +283,11 @@ final class SettingsPanel extends FrameLayout {
         TextView add = button("+  Add widget", ACCENT);
         add.setOnClickListener(v -> host.onAddWidget());
         wd.addView(add, rowParams(4));
-        wd.addView(text("Long press a widget on the home screen to remove it. Needs the copied home screen.",
+        seekRow(wd, "Widget width", 120, 360, cfg.widgetWidthDp, " dp", v -> cfg.widgetWidthDp = v,
+                () -> host.onLookChanged());
+        seekRow(wd, "Widget height", 90, 280, cfg.widgetHeightDp, " dp", v -> cfg.widgetHeightDp = v,
+                () -> host.onLookChanged());
+        wd.addView(text("Long press a widget to move it left/right or remove it. Width and height are adjustable above. Widget content, fonts and internal colors are controlled by each widget provider; Hypermation hosts and sizes them using Android's widget system.",
                 12, SUB, false));
         list.addView(wd);
 
@@ -266,6 +305,12 @@ final class SettingsPanel extends FrameLayout {
         dp3.addView(text("Android keeps the lock screen and notification shade inside the system, so a launcher "
                 + "can only open their settings.", 12, SUB, false));
         list.addView(dp3);
+
+        label("App drawer and app actions");
+        LinearLayout search = card();
+        search.addView(text("The drawer search filters installed app names and package names. If no installed app matches, the search suggestion opens the matching Google Play results. Long-press an app for Open, Customize icon, App info and Uninstall. Custom icons are chosen from your own image files.",
+                13, SUB, false));
+        list.addView(search);
 
         // ---- gestures
         label("Gesture bar");
@@ -341,8 +386,8 @@ final class SettingsPanel extends FrameLayout {
 
     /** Sticky-looking row of big chips that jump to a section. */
     private void addJumpBar() {
-        final String[] names = {"Animation", "Timing", "Glass", "Volume", "Island", "Orb", "Widgets", "Layout", "Gestures", "Launcher"};
-        final String[] keys = {"APP ANIMATION", "TIMING", "LIQUID GLASS", "VOLUME BAR", "DYNAMIC ISLAND", "FLOATING ORB", "WIDGETS", "LAYOUT", "GESTURE BAR", "ORIGINAL LAUNCHER"};
+        final String[] names = {"Animation", "Timing", "RS", "Home", "Glass", "Drawer", "Volume", "Island", "Orb", "Widgets", "Layout", "Gestures", "Launcher"};
+        final String[] keys = {"APP ANIMATION", "TIMING", "RS ANIMATION ENGINE", "HOME SCREEN AND DOCK", "LIQUID GLASS", "APP DRAWER AND APP ACTIONS", "VOLUME BAR", "DYNAMIC ISLAND", "FLOATING ORB", "WIDGETS", "LAYOUT", "GESTURE BAR", "ORIGINAL LAUNCHER"};
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(getContext());
         hs.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(getContext());

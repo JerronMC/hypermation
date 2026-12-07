@@ -31,6 +31,7 @@ final class VolumeBar extends View {
     private final Paint fg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ic = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tx = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF[] pills = {new RectF(), new RectF(), new RectF()};
     private final RectF dots = new RectF();
     private final RectF timer = new RectF();
@@ -51,6 +52,10 @@ final class VolumeBar extends View {
         ic.setColor(0xFF555555);
         tx.setColor(0xFFFFFFFF);
         tx.setTextAlign(Paint.Align.CENTER);
+        edge.setColor(0x66FFFFFF);
+        edge.setStyle(Paint.Style.STROKE);
+        edge.setStrokeWidth(1.2f * d);
+        setLayerType(View.LAYER_TYPE_HARDWARE, null);
         setAlpha(0f);
         setVisibility(INVISIBLE);
     }
@@ -202,6 +207,8 @@ final class VolumeBar extends View {
             if (p.isEmpty()) continue;
             float r = p.width() / 2f;
             c.drawRoundRect(p, r, r, bg);
+            // Thin specular edge gives the volume control a clearer glass silhouette.
+            c.drawRoundRect(p, r, r, edge);
             clip.reset();
             clip.addRoundRect(p, r, r, Path.Direction.CW);
             c.save();
@@ -218,6 +225,7 @@ final class VolumeBar extends View {
         if (expanded && !timer.isEmpty()) {
             float r = timer.height() / 2f;
             c.drawRoundRect(timer, r, r, bg);
+            c.drawRoundRect(timer, r, r, edge);
             if (timerMin > 0) {
                 clip.reset();
                 clip.addRoundRect(timer, r, r, Path.Direction.CW);

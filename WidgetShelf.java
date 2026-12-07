@@ -1,6 +1,7 @@
 package com.hypermation.launcher;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.appwidget.AppWidgetHost;
 import android.appwidget.AppWidgetHostView;
 import android.appwidget.AppWidgetManager;
@@ -13,7 +14,7 @@ import android.widget.LinearLayout;
 
 import java.util.List;
 
-/** Real Android widgets, shown in a swipeable shelf above the home icons. Long press a widget to remove. */
+/** Real Android widgets, shown in a swipeable shelf above the home icons. Long press for order and removal actions. */
 final class WidgetShelf extends HorizontalScrollView {
     static final int REQ_BIND = 7101, REQ_CONFIG = 7102;
     private final Activity act;
@@ -40,7 +41,7 @@ final class WidgetShelf extends HorizontalScrollView {
         reload();
     }
 
-    int heightPx() { return cfg.widgetIds().isEmpty() ? 0 : (int) (150 * d); }
+    int heightPx() { return cfg.widgetIds().isEmpty() ? 0 : (int) ((cfg.widgetHeightDp + 10) * d); }
 
     void start() { try { host.startListening(); } catch (Throwable ignored) { } }
     void stop() { try { host.stopListening(); } catch (Throwable ignored) { } }
@@ -52,9 +53,20 @@ final class WidgetShelf extends HorizontalScrollView {
             if (info == null) continue;
             AppWidgetHostView v = host.createView(act, id, info);
             v.setAppWidget(id, info);
-            v.setOnLongClickListener(x -> { remove(id); return true; });
+            v.setOnLongClickListener(x -> {
+                String[] actions = {"Move left", "Move right", "Remove widget"};
+                new AlertDialog.Builder(act).setTitle(String.valueOf(info.loadLabel(act.getPackageManager())))
+                        .setItems(actions, (dialog, which) -> {
+                            if (which == 0) cfg.moveWidget(id, -1);
+                            else if (which == 1) cfg.moveWidget(id, 1);
+                            else { remove(id); return; }
+                            reload();
+                            changed.run();
+                        }).show();
+                return true;
+            });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    Math.max((int) (160 * d), info.minWidth), (int) (140 * d));
+                    Math.max((int) (cfg.widgetWidthDp * d), info.minWidth), (int) (cfg.widgetHeightDp * d));
             lp.setMargins((int) (6 * d), (int) (4 * d), (int) (6 * d), (int) (4 * d));
             row.addView(v, lp);
         }
