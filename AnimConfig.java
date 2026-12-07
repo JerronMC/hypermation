@@ -6,91 +6,171 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 
-/** Zoom Animation settings + the math that turns them into motion. */
+/** All settings + the math that turns them into motion. */
 final class AnimConfig {
-    static final String[] STYLES = {"HyperOS", "iOS", "OneUI", "Pixel", "Classic"};
+    static final String[] STYLES = {"HyperOS", "iOS", "OneUI", "Pixel", "Classic",
+            "Fluid", "Bounce", "Snappy", "Cinematic", "Glass"};
     static final String[] LEVELS = {"Low", "Mid", "High", "Ultra"};
-    private static final float[] END_CORNER_DP = {30f, 40f, 26f, 28f, 0f};
+    static final String[] ORIGINS = {"Icon", "Center", "Bottom"};
 
+    /** "Open like" presets: duration, response, smoothness, corner dp, size smooth, position smooth. */
+    private static final int[][] PRESETS = {
+            {420, 50, 40, 30, 50, 50}, // HyperOS
+            {480, 60, 30, 40, 40, 60}, // iOS
+            {380, 45, 50, 26, 60, 40}, // OneUI
+            {400, 55, 45, 28, 50, 50}, // Pixel
+            {300, 40, 20, 0, 20, 20},  // Classic
+            {460, 55, 70, 34, 70, 70}, // Fluid
+            {520, 65, 25, 36, 30, 40}, // Bounce
+            {260, 70, 30, 20, 40, 40}, // Snappy
+            {640, 35, 80, 32, 80, 80}, // Cinematic
+            {440, 50, 60, 44, 60, 60}  // Glass
+    };
+
+    // animation
     boolean enabled = true;
+    int style = 0;
     int duration = 420;      // ms, 150..900
     int response = 50;       // 0..100
-    boolean parallel = true; // launch app together with the animation
     int smoothness = 40;     // 0..100
-    int style = 0;
+    int cornerDp = 30;       // 0..80
+    int sizeSmooth = 50;     // 0..100
+    int posSmooth = 50;      // 0..100
+    int closeSpeed = 100;    // 50..150 %
+    int origin = 0;          // 0 icon, 1 center, 2 bottom
+    int level = 2;           // 0 Low .. 3 Ultra
+    boolean parallel = true;
     boolean smoother = true;
     boolean responsive = true;
-    int level = 2;           // 0 Low, 1 Mid, 2 High, 3 Ultra
+    boolean haptics = true;
+
+    // layout
+    int columns = 4;
+    int iconDp = 56;
+    boolean labels = true;
+
+    // gestures + original launcher copy
+    boolean gestureNav = true;
+    boolean swipeUp = true;
+    boolean useCopy = true;
+    String home = null;      // JSON of the copied layout
+    String homeFrom = null;  // label of the launcher it was copied from
 
     private final SharedPreferences sp;
     private final Interpolator[] curves = {
-            new PathInterpolator(0.22f, 1f, 0.36f, 1f),     // HyperOS
-            null,                                            // iOS (spring, see curve())
-            new PathInterpolator(0.25f, 0.46f, 0.45f, 0.94f),// OneUI
-            new PathInterpolator(0.05f, 0.7f, 0.1f, 1f),     // Pixel
-            new DecelerateInterpolator(1.6f)                 // Classic
+            new PathInterpolator(0.22f, 1f, 0.36f, 1f),      // HyperOS
+            null,                                             // iOS (spring)
+            new PathInterpolator(0.25f, 0.46f, 0.45f, 0.94f), // OneUI
+            new PathInterpolator(0.05f, 0.7f, 0.1f, 1f),      // Pixel
+            new DecelerateInterpolator(1.6f),                 // Classic
+            new PathInterpolator(0.16f, 1f, 0.3f, 1f),        // Fluid
+            null,                                             // Bounce (spring)
+            new PathInterpolator(0.4f, 0f, 0.2f, 1f),         // Snappy
+            new PathInterpolator(0.7f, 0f, 0.2f, 1f),         // Cinematic
+            new PathInterpolator(0.22f, 1f, 0.36f, 1f)        // Glass
     };
 
     AnimConfig(Context c) {
         sp = c.getSharedPreferences("hyper_anim", Context.MODE_PRIVATE);
         enabled = sp.getBoolean("enabled", enabled);
+        style = clamp(sp.getInt("style", style), 0, STYLES.length - 1);
         duration = sp.getInt("duration", duration);
         response = sp.getInt("response", response);
-        parallel = sp.getBoolean("parallel", parallel);
         smoothness = sp.getInt("smoothness", smoothness);
-        style = Math.max(0, Math.min(STYLES.length - 1, sp.getInt("style", style)));
+        cornerDp = clamp(sp.getInt("cornerDp", cornerDp), 0, 80);
+        sizeSmooth = sp.getInt("sizeSmooth", sizeSmooth);
+        posSmooth = sp.getInt("posSmooth", posSmooth);
+        closeSpeed = clamp(sp.getInt("closeSpeed", closeSpeed), 50, 150);
+        origin = clamp(sp.getInt("origin", origin), 0, 2);
+        level = clamp(sp.getInt("level", level), 0, 3);
+        parallel = sp.getBoolean("parallel", parallel);
         smoother = sp.getBoolean("smoother", smoother);
         responsive = sp.getBoolean("responsive", responsive);
-        level = Math.max(0, Math.min(3, sp.getInt("level", level)));
+        haptics = sp.getBoolean("haptics", haptics);
+        columns = clamp(sp.getInt("columns", columns), 3, 6);
+        iconDp = clamp(sp.getInt("iconDp", iconDp), 40, 80);
+        labels = sp.getBoolean("labels", labels);
+        gestureNav = sp.getBoolean("gestureNav", gestureNav);
+        swipeUp = sp.getBoolean("swipeUp", swipeUp);
+        useCopy = sp.getBoolean("useCopy", useCopy);
+        home = sp.getString("home", null);
+        homeFrom = sp.getString("homeFrom", null);
     }
 
     void save() {
         sp.edit()
-                .putBoolean("enabled", enabled)
-                .putInt("duration", duration)
-                .putInt("response", response)
-                .putBoolean("parallel", parallel)
-                .putInt("smoothness", smoothness)
-                .putInt("style", style)
-                .putBoolean("smoother", smoother)
-                .putBoolean("responsive", responsive)
-                .putInt("level", level)
+                .putBoolean("enabled", enabled).putInt("style", style)
+                .putInt("duration", duration).putInt("response", response)
+                .putInt("smoothness", smoothness).putInt("cornerDp", cornerDp)
+                .putInt("sizeSmooth", sizeSmooth).putInt("posSmooth", posSmooth)
+                .putInt("closeSpeed", closeSpeed).putInt("origin", origin).putInt("level", level)
+                .putBoolean("parallel", parallel).putBoolean("smoother", smoother)
+                .putBoolean("responsive", responsive).putBoolean("haptics", haptics)
+                .putInt("columns", columns).putInt("iconDp", iconDp).putBoolean("labels", labels)
+                .putBoolean("gestureNav", gestureNav).putBoolean("swipeUp", swipeUp)
+                .putBoolean("useCopy", useCopy)
+                .putString("home", home).putString("homeFrom", homeFrom)
                 .apply();
     }
 
+    /** Resets everything except the copied launcher layout. */
     void reset() {
-        enabled = true; duration = 420; response = 50; parallel = true;
-        smoothness = 40; style = 0; smoother = true; responsive = true; level = 2;
+        enabled = true; closeSpeed = 100; origin = 0; level = 2;
+        parallel = true; smoother = true; responsive = true; haptics = true;
+        columns = 4; iconDp = 56; labels = true; gestureNav = true; swipeUp = true;
+        applyPreset(0);
+    }
+
+    /** "Open like ...": loads a style and its tuned values; every value stays editable. */
+    void applyPreset(int i) {
+        style = clamp(i, 0, STYLES.length - 1);
+        int[] p = PRESETS[style];
+        duration = p[0]; response = p[1]; smoothness = p[2];
+        cornerDp = p[3]; sizeSmooth = p[4]; posSmooth = p[5];
         save();
     }
 
+    private static int clamp(int v, int lo, int hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+
     float endCorner(float density) {
-        return END_CORNER_DP[style] * density;
+        return cornerDp * density;
     }
 
     int effectiveDuration(boolean open) {
         float d = duration;
         if (smoother) d *= 1.1f;
         if (responsive) d *= 0.92f;
-        if (!open) d *= 0.85f;
+        if (!open) d *= 0.85f * 100f / closeSpeed;
         return Math.max(80, (int) d);
+    }
+
+    /** Blends p toward smootherstep(p). Overshoot past 0..1 passes through untouched. */
+    static float ease(float p, float amt) {
+        float c = p < 0f ? 0f : (p > 1f ? 1f : p);
+        float s = c * c * c * (c * (c * 6f - 15f) + 10f);
+        return p + (s - c) * amt;
+    }
+
+    private static float spring(float t, double decay, double freq) {
+        return (float) (1.0 - Math.exp(-decay * t) * Math.cos(freq * t));
     }
 
     private float curve(float t) {
         if (t <= 0f) return 0f;
         if (t >= 1f) return 1f;
-        if (style == 1) { // iOS-like spring with a light overshoot
-            return (float) (1.0 - Math.exp(-7.5 * t) * Math.cos(9.4 * t));
-        }
+        if (style == 1) return spring(t, 7.5, 9.4);   // iOS: light overshoot
+        if (style == 6) return spring(t, 6.5, 11.0);  // Bounce: playful overshoot
         return curves[style].getInterpolation(t);
     }
 
     /** Raw time (0..1) -> animated progress (0..1, may overshoot slightly). */
     float interpolate(float t) {
-        float k = 0.5f + response / 100f;                    // Response: higher = faster start
+        float k = 0.5f + response / 100f;
         float r = 1f - (float) Math.pow(1f - t, k);
-        float ss = r * r * r * (r * (r * 6f - 15f) + 10f);   // smootherstep
-        float amount = (smoothness / 100f) * (smoother ? 0.9f : 0.55f); // Smoothness / Smoother
+        float ss = r * r * r * (r * (r * 6f - 15f) + 10f);
+        float amount = (smoothness / 100f) * (smoother ? 0.9f : 0.55f);
         r = r + (ss - r) * amount;
         return curve(r);
     }

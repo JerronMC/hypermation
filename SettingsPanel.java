@@ -1,6 +1,8 @@
 package com.hypermation.launcher;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -15,14 +17,17 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import java.util.List;
 import java.util.function.IntConsumer;
 
-/** Zoom Animation settings screen (built in code: no XML, no extra resources). */
+/** Settings screen (built in code: no XML, no extra resources). */
 final class SettingsPanel extends FrameLayout {
     interface Host {
         void onBack();
         void onPreview(View anchor);
         void onSwitchLauncher();
+        void onCopy(String pkg, String label);
+        void onLayoutChanged();
     }
 
     private static final int ACCENT = 0xFF2F7BFF;
@@ -33,6 +38,7 @@ final class SettingsPanel extends FrameLayout {
     private final AnimConfig cfg;
     private final Host host;
     private final float d;
+    private ScrollView sv;
     private LinearLayout list;
 
     SettingsPanel(Context c, AnimConfig cfg, Host host) {
@@ -45,13 +51,23 @@ final class SettingsPanel extends FrameLayout {
         build();
     }
 
+    void refresh() {
+        build();
+    }
+
     private int dp(float v) {
         return (int) (v * d + 0.5f);
     }
 
+    private void layoutChanged() {
+        cfg.save();
+        host.onLayoutChanged();
+    }
+
     private void build() {
+        final int keep = sv != null ? sv.getScrollY() : 0;
         removeAllViews();
-        ScrollView sv = new ScrollView(getContext());
+        sv = new ScrollView(getContext());
         sv.setVerticalScrollBarEnabled(false);
         list = new LinearLayout(getContext());
         list.setOrientation(LinearLayout.VERTICAL);
@@ -65,25 +81,53 @@ final class SettingsPanel extends FrameLayout {
         TextView back = text("\u2039", 34, TEXT, true);
         back.setPadding(dp(8), 0, dp(16), dp(4));
         back.setOnClickListener(v -> host.onBack());
-        TextView title = text("Zoom Animation", 24, TEXT, true);
         head.addView(back);
-        head.addView(title);
+        head.addView(text("Hypermation", 24, TEXT, true));
         list.addView(head);
-        TextView sub = text("App open / close animation", 13, SUB, false);
-        sub.setPadding(dp(8), 0, 0, dp(14));
+        TextView sub = text("Animation, shape, layout and gestures", 13, SUB, false);
+        sub.setPadding(dp(8), 0, 0, dp(6));
         list.addView(sub);
 
+        // ---- animation on/off
         LinearLayout main = card();
         switchRow(main, "App Animation Open/Close", "Icon grows to the center, then shrinks back",
                 cfg.enabled, v -> { cfg.enabled = v; cfg.save(); });
         list.addView(main);
 
+        // ---- open like
+        label("Open like");
+        LinearLayout styles = card();
+        chipRow(styles, AnimConfig.STYLES, cfg.style, 5, i -> { cfg.applyPreset(i); build(); });
+        TextView hint0 = text("Loads that style's timing, corners and smoothing. Tune anything below.",
+                12, SUB, false);
+        hint0.setPadding(0, dp(8), 0, 0);
+        styles.addView(hint0);
+        list.addView(styles);
+
+        label("Open from");
+        LinearLayout origin = card();
+        chipRow(origin, AnimConfig.ORIGINS, cfg.origin, 3, i -> { cfg.origin = i; cfg.save(); });
+        list.addView(origin);
+
+        // ---- shape + smoothing
+        label("Shape and smoothing");
+        LinearLayout shape = card();
+        seekRow(shape, "Corner radius", 0, 80, cfg.cornerDp, " dp", v -> cfg.cornerDp = v, null);
+        seekRow(shape, "Smooth size", 0, 100, cfg.sizeSmooth, "%", v -> cfg.sizeSmooth = v, null);
+        seekRow(shape, "Smooth position", 0, 100, cfg.posSmooth, "%", v -> cfg.posSmooth = v, null);
+        list.addView(shape);
+
+        // ---- timing
+        label("Timing");
         LinearLayout timing = card();
-        seekRow(timing, "Duration", 150, 900, cfg.duration, " ms", v -> cfg.duration = v);
-        seekRow(timing, "Response", 0, 100, cfg.response, "%", v -> cfg.response = v);
-        seekRow(timing, "Smoothness", 0, 100, cfg.smoothness, "%", v -> cfg.smoothness = v);
+        seekRow(timing, "Duration", 150, 900, cfg.duration, " ms", v -> cfg.duration = v, null);
+        seekRow(timing, "Response", 0, 100, cfg.response, "%", v -> cfg.response = v, null);
+        seekRow(timing, "Smoothness", 0, 100, cfg.smoothness, "%", v -> cfg.smoothness = v, null);
+        seekRow(timing, "Close speed", 50, 150, cfg.closeSpeed, "%", v -> cfg.closeSpeed = v, null);
         list.addView(timing);
 
+        // ---- behavior
+        label("Behavior");
         LinearLayout toggles = card();
         switchRow(toggles, "Parallel Animation", "Open the app while the animation plays",
                 cfg.parallel, v -> { cfg.parallel = v; cfg.save(); });
@@ -91,19 +135,68 @@ final class SettingsPanel extends FrameLayout {
                 cfg.smoother, v -> { cfg.smoother = v; cfg.save(); });
         switchRow(toggles, "Responsive", "Touch feedback and quicker launch",
                 cfg.responsive, v -> { cfg.responsive = v; cfg.save(); });
+        switchRow(toggles, "Haptics", "Light vibration on open and long press",
+                cfg.haptics, v -> { cfg.haptics = v; cfg.save(); });
         list.addView(toggles);
 
-        LinearLayout styles = card();
-        chipRow(styles, "Style", AnimConfig.STYLES, cfg.style, i -> { cfg.style = i; cfg.save(); });
-        list.addView(styles);
-
+        // ---- performance
+        label("Performance");
         LinearLayout perf = card();
-        chipRow(perf, "Performance", AnimConfig.LEVELS, cfg.level, i -> { cfg.level = i; cfg.save(); });
+        chipRow(perf, AnimConfig.LEVELS, cfg.level, 4, i -> { cfg.level = i; cfg.save(); });
         TextView hint = text("Low = lightest on battery \u2022 Ultra = most effects", 12, SUB, false);
         hint.setPadding(0, dp(8), 0, 0);
         perf.addView(hint);
         list.addView(perf);
 
+        // ---- layout
+        label("Layout");
+        LinearLayout lay = card();
+        seekRow(lay, "Columns (drawer)", 3, 6, cfg.columns, "", v -> cfg.columns = v, this::layoutChanged);
+        seekRow(lay, "Icon size", 40, 80, cfg.iconDp, " dp", v -> cfg.iconDp = v, this::layoutChanged);
+        switchRow(lay, "App names", "Show labels under icons",
+                cfg.labels, v -> { cfg.labels = v; layoutChanged(); });
+        list.addView(lay);
+
+        // ---- gestures
+        label("Gesture bar");
+        LinearLayout gest = card();
+        boolean gm = MainActivity.gestureMode(getContext());
+        switchRow(gest, "Gesture bar support",
+                gm ? "Gesture navigation detected - edge to edge, no bar scrim"
+                        : "Edge to edge, no bar scrim (3-button nav detected)",
+                cfg.gestureNav, v -> { cfg.gestureNav = v; layoutChanged(); });
+        switchRow(gest, "Swipe up for all apps", "Needs the copied home screen",
+                cfg.swipeUp, v -> { cfg.swipeUp = v; cfg.save(); });
+        list.addView(gest);
+
+        // ---- original launcher
+        label("Original launcher");
+        LinearLayout orig = card();
+        TextView status = text(cfg.home == null ? "Not copied yet"
+                : "Copied from " + cfg.homeFrom, 14, ACCENT, true);
+        status.setPadding(0, dp(4), 0, dp(6));
+        orig.addView(status);
+        switchRow(orig, "Use copied layout", "Off = plain app grid as home",
+                cfg.useCopy, v -> { cfg.useCopy = v; layoutChanged(); });
+        PackageManager pm = getContext().getPackageManager();
+        List<ResolveInfo> cands = OriginalCopier.candidates(getContext());
+        if (cands.isEmpty()) {
+            orig.addView(text("No other launcher found on this phone", 12, SUB, false));
+        }
+        for (int i = 0; i < cands.size() && i < 4; i++) {
+            final String pkg = cands.get(i).activityInfo.packageName;
+            final String name = String.valueOf(cands.get(i).loadLabel(pm));
+            TextView b = button((cfg.home == null ? "Copy " : "Copy again: ") + name, 0xFF232C3F);
+            b.setOnClickListener(v -> host.onCopy(pkg, name));
+            orig.addView(b, rowParams(8));
+        }
+        TextView note = text("Widgets can't be copied. Some launchers lock their layout; then "
+                + "Hyper copies the dock and all apps instead.", 12, SUB, false);
+        note.setPadding(0, dp(8), 0, 0);
+        orig.addView(note);
+        list.addView(orig);
+
+        // ---- buttons
         TextView test = button("Test Zoom Animation", ACCENT);
         test.setOnClickListener(v -> host.onPreview(v));
         list.addView(test, rowParams(4));
@@ -113,14 +206,23 @@ final class SettingsPanel extends FrameLayout {
         list.addView(sw, rowParams(10));
 
         TextView reset = button("Reset to default", 0xFF232C3F);
-        reset.setOnClickListener(v -> { cfg.reset(); build(); });
+        reset.setOnClickListener(v -> { cfg.reset(); layoutChanged(); build(); });
         list.addView(reset, rowParams(10));
+
+        sv.post(() -> sv.scrollTo(0, keep));
     }
 
     private LinearLayout.LayoutParams rowParams(int topDp) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(topDp);
         return lp;
+    }
+
+    private void label(String s) {
+        TextView t = text(s.toUpperCase(), 12, SUB, true);
+        t.setLetterSpacing(0.08f);
+        t.setPadding(dp(6), dp(8), 0, dp(6));
+        list.addView(t);
     }
 
     private TextView text(String s, float sp, int color, boolean bold) {
@@ -169,7 +271,7 @@ final class SettingsPanel extends FrameLayout {
         col.addView(text(title, 16, TEXT, false));
         col.addView(text(sub, 12, SUB, false));
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-        Switch sw = new Switch(getContext());
+        final Switch sw = new Switch(getContext());
         sw.setChecked(on);
         sw.setThumbTintList(ColorStateList.valueOf(on ? ACCENT : 0xFFB0B8C8));
         sw.setTrackTintList(ColorStateList.valueOf(on ? 0x992F7BFF : 0x55FFFFFF));
@@ -183,7 +285,7 @@ final class SettingsPanel extends FrameLayout {
     }
 
     private void seekRow(LinearLayout parent, String title, final int min, int max, int cur,
-                         final String unit, final IntConsumer set) {
+                         final String unit, final IntConsumer set, final Runnable after) {
         LinearLayout head = new LinearLayout(getContext());
         head.setPadding(0, dp(8), 0, 0);
         TextView name = text(title, 16, TEXT, false);
@@ -203,25 +305,32 @@ final class SettingsPanel extends FrameLayout {
                 set.accept(p + min);
             }
             @Override public void onStartTrackingTouch(SeekBar s) { }
-            @Override public void onStopTrackingTouch(SeekBar s) { cfg.save(); }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                cfg.save();
+                if (after != null) after.run();
+            }
         });
         parent.addView(sb);
     }
 
-    private void chipRow(LinearLayout parent, String title, String[] names, int sel, final IntConsumer set) {
-        TextView t = text(title, 16, TEXT, false);
-        t.setPadding(0, dp(6), 0, dp(10));
-        parent.addView(t);
-        final LinearLayout row = new LinearLayout(getContext());
+    /** Chips wrap into rows of perRow. */
+    private void chipRow(LinearLayout parent, String[] names, int sel, int perRow, final IntConsumer set) {
         final TextView[] chips = new TextView[names.length];
+        LinearLayout row = null;
         for (int i = 0; i < names.length; i++) {
+            if (i % perRow == 0) {
+                row = new LinearLayout(getContext());
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+                rp.topMargin = i == 0 ? dp(6) : dp(6);
+                parent.addView(row, rp);
+            }
             final int idx = i;
             TextView c = text(names[i], 12, TEXT, true);
             c.setGravity(Gravity.CENTER);
             c.setSingleLine(true);
             c.setPadding(dp(2), dp(10), dp(2), dp(10));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-            lp.rightMargin = i == names.length - 1 ? 0 : dp(6);
+            lp.rightMargin = (i % perRow == perRow - 1) ? 0 : dp(6);
             c.setOnClickListener(v -> {
                 for (int j = 0; j < chips.length; j++) paintChip(chips[j], j == idx);
                 set.accept(idx);
@@ -230,7 +339,6 @@ final class SettingsPanel extends FrameLayout {
             paintChip(c, i == sel);
             row.addView(c, lp);
         }
-        parent.addView(row);
     }
 
     private void paintChip(TextView c, boolean on) {

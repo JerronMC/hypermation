@@ -15,7 +15,8 @@ import android.view.animation.LinearInterpolator;
 /**
  * The Zoom Animation overlay. One lightweight view, one ValueAnimator,
  * no allocations while animating.
- * p = 0 -> app icon position, p = 1 -> full screen.
+ * p = 0 -> origin rect, p = 1 -> full screen.
+ * Size and position follow their own smoothing curves (Smooth size / Smooth position).
  */
 final class ZoomView extends View {
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -24,10 +25,9 @@ final class ZoomView extends View {
     private final RectF cur = new RectF();
     private Drawable icon;
     private int color = 0xFF2F7BFF;
-    private float p;
-    private float cornerStart;
-    private float cornerEnd;
+    private float p, cornerStart, cornerEnd, sizeAmt, posAmt;
     private int level;
+    private boolean glass;
     private View depth;
     private ValueAnimator anim;
     private boolean launched;
@@ -38,22 +38,23 @@ final class ZoomView extends View {
         setClickable(true); // swallow touches while the overlay exists
     }
 
-    void prepare(Drawable ic, int col, RectF iconRect, AnimConfig cfg, View depthTarget) {
+    void prepare(Drawable ic, int col, RectF originRect, AnimConfig cfg, View depthTarget) {
         Drawable.ConstantState cs = ic.getConstantState();
         icon = cs != null ? cs.newDrawable().mutate() : ic;
         color = col;
-        from.set(iconRect);
+        from.set(originRect);
         level = cfg.level;
         depth = depthTarget;
+        glass = cfg.style == 9;
+        sizeAmt = cfg.sizeSmooth / 100f;
+        posAmt = cfg.posSmooth / 100f;
         float density = getResources().getDisplayMetrics().density;
         cornerStart = Math.min(from.width(), from.height()) * 0.24f;
         cornerEnd = cfg.endCorner(density);
         p = 0f;
     }
 
-    /**
-     * @param launchAt fraction of the animation when launch runs (0 = immediately, 1 = at end, <0 = never)
-     */
+    /** @param launchAt fraction of the animation when launch runs (0 = now, 1 = end, <0 = never) */
     void play(final boolean open, final AnimConfig cfg, final float launchAt,
               final Runnable launch, final Runnable end) {
         if (anim != null) anim.cancel();
@@ -61,7 +62,7 @@ final class ZoomView extends View {
         if (depth != null && level >= 3) depth.setLayerType(LAYER_TYPE_HARDWARE, null);
 
         p = open ? 0f : 1f;
-        if (launch != null && launchAt >= 0f && launchAt <= 0f) {
+        if (launch != null && launchAt == 0f) {
             launched = true;
             launch.run();
         }
@@ -134,13 +135,15 @@ final class ZoomView extends View {
         final float w = getWidth();
         final float h = getHeight();
         final float cp = clamp(p);
-        final float rp = Math.max(p, -0.05f);
+        final float sp = Math.max(AnimConfig.ease(p, sizeAmt), -0.05f); // size progress
+        final float pp = Math.max(AnimConfig.ease(p, posAmt), -0.05f);  // position progress
 
-        cur.left = from.left * (1f - rp);
-        cur.top = from.top * (1f - rp);
-        cur.right = from.right + (w - from.right) * rp;
-        cur.bottom = from.bottom + (h - from.bottom) * rp;
-        if (cur.right <= cur.left || cur.bottom <= cur.top) return;
+        final float cw = from.width() + (w - from.width()) * sp;
+        final float ch = from.height() + (h - from.height()) * sp;
+        final float cx = from.centerX() + (w / 2f - from.centerX()) * pp;
+        final float cy = from.centerY() + (h / 2f - from.centerY()) * pp;
+        cur.set(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f);
+        if (cw <= 0f || ch <= 0f) return;
 
         // dim the home screen a little while moving (High / Ultra)
         if (level >= 2) {
@@ -153,18 +156,17 @@ final class ZoomView extends View {
 
         float corner;
         if (level == 0) corner = cp >= 1f ? 0f : cornerStart;
-        else corner = cornerStart + (cornerEnd - cornerStart) * cp;
-        corner = Math.min(corner, Math.min(cur.width(), cur.height()) / 2f);
+        else corner = cornerStart + (cornerEnd - cornerStart) * clamp(sp);
+        corner = Math.min(corner, Math.min(cw, ch) / 2f);
 
+        float alpha = glass ? 215f + 40f * clamp((cp - 0.85f) * 6.67f) : 255f;
         fill.setColor(color);
-        fill.setAlpha((int) (255f * clamp(cp * 5f)));
+        fill.setAlpha((int) (alpha * clamp(cp * 5f)));
         c.drawRoundRect(cur, corner, corner, fill);
 
         int ia = level == 0 ? (cp < 0.5f ? 255 : 0) : (int) (255f * (1f - clamp(cp * 1.8f)));
         if (icon != null && ia > 0) {
             float s = from.width() * (1f - cp) + Math.min(w, h) * 0.28f * cp;
-            float cx = cur.centerX();
-            float cy = cur.centerY();
             icon.setBounds((int) (cx - s / 2f), (int) (cy - s / 2f),
                     (int) (cx + s / 2f), (int) (cy + s / 2f));
             icon.setAlpha(ia);

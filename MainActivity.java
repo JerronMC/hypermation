@@ -1,8 +1,8 @@
 package com.hypermation.launcher;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.ActivityOptions;
+import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -25,6 +25,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -36,15 +37,15 @@ import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 
-/** Hyper Launcher: a plain app-grid home screen + the Zoom Animation. */
+/** Hyper Launcher: copied original home screen (or a plain app grid) + the Zoom Animation. */
 public class MainActivity extends Activity {
 
     static final class AppItem {
@@ -54,27 +55,25 @@ public class MainActivity extends Activity {
         int color;
     }
 
-    static final class Holder {
-        ImageView icon;
-        TextView label;
-    }
-
     private final ArrayList<AppItem> apps = new ArrayList<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private AnimConfig cfg;
     private FrameLayout root;
     private FrameLayout content;
+    private FrameLayout drawer;
     private GridView grid;
+    private HomeView home;
     private TextView settingsBtn;
     private SettingsPanel panel;
     private ZoomView zoom;
     private AppAdapter adapter;
 
-    private boolean zooming, pendingClose, held, swallow, pulling, tracking;
-    private float downY, offset, density;
-    private int slop, topInset, bottomInset;
+    private boolean zooming, pendingClose, held, swallow, pulling, dragging, tracking;
+    private boolean drawerOpen = true, autoTried;
+    private float downX, downY, offset, dragBase, density;
+    private int slop, topInset, bottomInset, leftInset, rightInset;
     private final RectF lastRect = new RectF();
-    private View lastIconView;
+    private ImageView hiddenIcon;
 
     private final BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -83,6 +82,14 @@ public class MainActivity extends Activity {
         }
     };
     private final Runnable reload = this::loadApps;
+
+    static boolean gestureMode(Context c) {
+        try {
+            return Settings.Secure.getInt(c.getContentResolver(), "navigation_mode", 0) == 2;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     // ------------------------------------------------------------------ setup
 
@@ -96,9 +103,16 @@ public class MainActivity extends Activity {
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         w.setStatusBarColor(Color.TRANSPARENT);
         w.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams wl = w.getAttributes();
+            wl.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(wl);
+        }
         w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        applyWindow();
 
         root = new FrameLayout(this);
 
@@ -123,37 +137,50 @@ public class MainActivity extends Activity {
         blp.topMargin = dp(40);
         root.addView(settingsBtn, blp);
 
-        // App grid
         content = new FrameLayout(this);
+
+        // Copied home screen (pages + dock)
+        home = new HomeView(this, cfg, new HomeView.Host() {
+            @Override public void onOpen(AppItem it, ImageView iv) { launch(it, iv); }
+            @Override public void onMenu(AppItem it) { showAppMenu(it); }
+        });
+        content.addView(home, new FrameLayout.LayoutParams(-1, -1));
+
+        // App drawer / plain grid
+        drawer = new FrameLayout(this);
         grid = new GridView(this);
-        grid.setNumColumns(4);
+        grid.setNumColumns(cfg.columns);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setVerticalSpacing(dp(14));
         grid.setSelector(new ColorDrawable(Color.TRANSPARENT));
-        grid.setPadding(dp(8), dp(16), dp(8), dp(16));
         grid.setClipToPadding(false);
         grid.setVerticalScrollBarEnabled(false);
         grid.setOverScrollMode(View.OVER_SCROLL_NEVER);
         adapter = new AppAdapter();
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((p, v, pos, id) -> {
-            if (pos < apps.size()) launch(apps.get(pos), v);
+            if (pos < apps.size() && v instanceof HomeView.IconCell) {
+                launch(apps.get(pos), ((HomeView.IconCell) v).icon);
+            }
         });
         grid.setOnItemLongClickListener((p, v, pos, id) -> {
-            if (pos < apps.size()) showAppMenu(apps.get(pos));
+            if (pos < apps.size()) {
+                if (cfg.haptics) v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                showAppMenu(apps.get(pos));
+            }
             return true;
         });
-        content.addView(grid, new FrameLayout.LayoutParams(-1, -1));
+        drawer.addView(grid, new FrameLayout.LayoutParams(-1, -1));
+        content.addView(drawer, new FrameLayout.LayoutParams(-1, -1));
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
 
         root.setOnApplyWindowInsetsListener((v, ins) -> {
             topInset = ins.getSystemWindowInsetTop();
-            bottomInset = ins.getSystemWindowInsetBottom();
-            content.setPadding(0, topInset, 0, bottomInset);
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) settingsBtn.getLayoutParams();
-            lp.topMargin = topInset + dp(14);
-            settingsBtn.setLayoutParams(lp);
-            if (panel != null) panel.setPadding(0, topInset, 0, bottomInset);
+            leftInset = ins.getSystemWindowInsetLeft();
+            rightInset = ins.getSystemWindowInsetRight();
+            int bt = ins.getSystemWindowInsetBottom();
+            bottomInset = (cfg.gestureNav && gestureMode(this)) ? Math.max(bt, dp(18)) : bt;
+            applyInsets();
             return ins;
         });
         setContentView(root);
@@ -166,6 +193,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(pkgReceiver, f, Context.RECEIVER_EXPORTED);
         else registerReceiver(pkgReceiver, f);
 
+        applyMode();
         loadApps();
     }
 
@@ -190,16 +218,84 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        if (Intent.ACTION_MAIN.equals(i.getAction())) { // Home pressed
+        if (Intent.ACTION_MAIN.equals(i.getAction())) { // Home button / home gesture
             if (panelVisible()) hideSettings();
             if (held) setHold(false);
-            grid.smoothScrollToPosition(0);
+            if (zoom == null && !pendingClose) {
+                if (copyMode() && drawerOpen) setDrawer(false);
+                else if (copyMode()) home.toFirstPage();
+                else grid.smoothScrollToPosition(0);
+            }
         }
     }
 
     @Override public void onBackPressed() {
         if (panelVisible()) hideSettings();
+        else if (copyMode() && drawerOpen) setDrawer(false);
         else if (held) setHold(false);
+    }
+
+    // ------------------------------------------------- window / layout / mode
+
+    /** Gesture bar support: transparent bar, no grey scrim behind the gesture pill. */
+    private void applyWindow() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            getWindow().setNavigationBarContrastEnforced(!cfg.gestureNav);
+        }
+    }
+
+    private void applyInsets() {
+        int gx = dp(8);
+        grid.setPadding(leftInset + gx, topInset + dp(16), rightInset + gx, bottomInset + dp(16));
+        home.setInsets(leftInset, topInset + dp(8), rightInset, bottomInset + dp(6));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) settingsBtn.getLayoutParams();
+        lp.topMargin = topInset + dp(14);
+        settingsBtn.setLayoutParams(lp);
+        if (panel != null) panel.setPadding(0, topInset, 0, bottomInset);
+    }
+
+    private boolean copyMode() {
+        return cfg.useCopy && cfg.home != null;
+    }
+
+    private int screenH() {
+        return getResources().getDisplayMetrics().heightPixels;
+    }
+
+    /** Copy mode: home pages + dock, apps in a swipe-up drawer. Otherwise the plain grid is home. */
+    private void applyMode() {
+        boolean cm = copyMode();
+        home.setVisibility(cm ? View.VISIBLE : View.GONE);
+        drawer.animate().cancel();
+        drawer.setBackgroundColor(cm ? 0xF2070B14 : 0);
+        drawerOpen = !cm;
+        drawer.setTranslationY(cm ? screenH() : 0f);
+        drawer.setVisibility(cm ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    /** Called by the settings screen when layout-related options change. */
+    private void applyLayout() {
+        applyWindow();
+        grid.setNumColumns(cfg.columns);
+        adapter.notifyDataSetChanged();
+        applyMode();
+        rebuildHome();
+        root.requestApplyInsets();
+        applyInsets();
+    }
+
+    private void setDrawer(final boolean open) {
+        if (!copyMode()) return;
+        drawerOpen = open;
+        if (open) drawer.setVisibility(View.VISIBLE);
+        drawer.animate().translationY(open ? 0f : screenH()).setDuration(260)
+                .setInterpolator(new DecelerateInterpolator(1.6f))
+                .withEndAction(() -> {
+                    if (!drawerOpen) {
+                        drawer.setVisibility(View.INVISIBLE);
+                        grid.setSelection(0);
+                    }
+                }).start();
     }
 
     // ------------------------------------------------------------ app loading
@@ -224,6 +320,8 @@ public class MainActivity extends Activity {
                 apps.clear();
                 apps.addAll(out);
                 adapter.notifyDataSetChanged();
+                rebuildHome();
+                maybeAutoCopy();
             });
         }, "hyper-load").start();
     }
@@ -256,19 +354,53 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------------------------------------------------------------- grid UI
+    // ------------------------------------------- copy the original launcher
 
-    private final class Cell extends LinearLayout {
-        Cell(Context c) { super(c); }
-
-        @Override public void setPressed(boolean pressed) {
-            super.setPressed(pressed);
-            if (cfg != null && cfg.responsive) {
-                float s = pressed ? 0.9f : 1f;
-                animate().scaleX(s).scaleY(s).setDuration(pressed ? 90 : 140).start();
-            }
-        }
+    private void rebuildHome() {
+        if (!copyMode()) return;
+        HashMap<String, AppItem> map = new HashMap<>();
+        for (AppItem a : apps) map.put(a.cn.flattenToString(), a);
+        home.bind(cfg.home, map);
     }
+
+    private boolean isDefaultHome() {
+        ResolveInfo ri = getPackageManager().resolveActivity(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                PackageManager.MATCH_DEFAULT_ONLY);
+        return ri != null && getPackageName().equals(ri.activityInfo.packageName);
+    }
+
+    /** Picks Hyper Launcher > Hyper copies the original launcher > done. Runs once. */
+    private void maybeAutoCopy() {
+        if (autoTried || cfg.home != null || apps.isEmpty() || !isDefaultHome()) return;
+        autoTried = true;
+        List<ResolveInfo> c = OriginalCopier.candidates(this);
+        if (c.isEmpty()) return;
+        ResolveInfo ri = c.get(0);
+        copyFrom(ri.activityInfo.packageName, String.valueOf(ri.loadLabel(getPackageManager())));
+    }
+
+    private void copyFrom(final String pkg, final String label) {
+        Toast.makeText(this, "Copying " + label + "...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final OriginalCopier.Result r = OriginalCopier.copy(this, pkg);
+            runOnUiThread(() -> {
+                cfg.home = r.json;
+                cfg.homeFrom = label;
+                cfg.useCopy = true;
+                cfg.save();
+                applyMode();
+                rebuildHome();
+                if (panel != null) panel.refresh();
+                Toast.makeText(this, r.exact
+                                ? "Copied " + label + " home screen"
+                                : label + " locks its layout - copied dock + all apps",
+                        Toast.LENGTH_LONG).show();
+            });
+        }, "hyper-copy").start();
+    }
+
+    // ---------------------------------------------------------------- grid UI
 
     private final class AppAdapter extends BaseAdapter {
         @Override public int getCount() { return apps.size(); }
@@ -276,37 +408,13 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int i) { return i; }
 
         @Override public View getView(int pos, View cv, ViewGroup parent) {
-            Holder h;
-            if (cv == null) {
-                Cell cell = new Cell(MainActivity.this);
-                cell.setOrientation(LinearLayout.VERTICAL);
-                cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                cell.setPadding(dp(2), dp(4), dp(2), dp(4));
-                h = new Holder();
-                h.icon = new ImageView(MainActivity.this);
-                h.icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                cell.addView(h.icon, new LinearLayout.LayoutParams(dp(56), dp(56)));
-                h.label = new TextView(MainActivity.this);
-                h.label.setTextColor(Color.WHITE);
-                h.label.setTextSize(11);
-                h.label.setSingleLine(true);
-                h.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                h.label.setGravity(Gravity.CENTER);
-                h.label.setShadowLayer(4f, 0f, 1f, 0xAA000000);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-                lp.topMargin = dp(5);
-                cell.addView(h.label, lp);
-                cell.setTag(h);
-                cv = cell;
-            } else {
-                h = (Holder) cv.getTag();
-            }
+            HomeView.IconCell cell = cv instanceof HomeView.IconCell
+                    ? (HomeView.IconCell) cv : new HomeView.IconCell(MainActivity.this, cfg, false);
             AppItem it = apps.get(pos);
-            h.icon.setImageDrawable(it.icon);
-            h.label.setText(it.label);
-            boolean hidden = zooming || zoom != null;
-            h.icon.setAlpha(hidden && h.icon == lastIconView ? 0f : 1f);
-            return cv;
+            cell.bind(it.icon, it.label);
+            boolean hidden = (zooming || zoom != null) && cell.icon == hiddenIcon;
+            cell.icon.setAlpha(hidden ? 0f : 1f);
+            return cell;
         }
     }
 
@@ -330,7 +438,17 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------- Zoom: open/close
 
-    private void launch(AppItem item, View cell) {
+    /** Where the zoom starts: the icon, the screen center, or just above the bottom. */
+    private RectF originRect(RectF icon) {
+        if (cfg.origin == 0) return icon;
+        float cx = root.getWidth() / 2f;
+        float cy = cfg.origin == 1 ? root.getHeight() / 2f : root.getHeight() - bottomInset - dp(56);
+        float hw = icon.width() / 2f;
+        float hh = icon.height() / 2f;
+        return new RectF(cx - hw, cy - hh, cx + hw, cy + hh);
+    }
+
+    private void launch(AppItem item, ImageView iv) {
         if (zooming || zoom != null) return;
         final Intent in = new Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
@@ -342,23 +460,24 @@ public class MainActivity extends Activity {
             return;
         }
 
-        Holder h = (Holder) cell.getTag();
+        if (cfg.haptics) iv.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        View cell = (View) iv.getParent();
         cell.animate().cancel();
         cell.setScaleX(1f);
         cell.setScaleY(1f);
         int[] a = new int[2];
         int[] r = new int[2];
-        h.icon.getLocationInWindow(a);
+        iv.getLocationInWindow(a);
         root.getLocationInWindow(r);
         float l = a[0] - r[0];
         float t = a[1] - r[1];
-        lastRect.set(l, t, l + h.icon.getWidth(), t + h.icon.getHeight());
-        lastIconView = h.icon;
-        h.icon.setAlpha(0f);
+        lastRect.set(l, t, l + iv.getWidth(), t + iv.getHeight());
+        hiddenIcon = cfg.origin == 0 ? iv : null;
+        if (hiddenIcon != null) iv.setAlpha(0f);
 
         zoom = new ZoomView(this);
         root.addView(zoom, new FrameLayout.LayoutParams(-1, -1));
-        zoom.prepare(item.icon, item.color, lastRect, cfg, content);
+        zoom.prepare(item.icon, item.color, originRect(lastRect), cfg, content);
         zooming = true;
         boostRefresh(true);
 
@@ -395,7 +514,8 @@ public class MainActivity extends Activity {
             root.removeView(zoom);
             zoom = null;
         }
-        if (lastIconView != null) lastIconView.setAlpha(1f);
+        if (hiddenIcon != null) hiddenIcon.setAlpha(1f);
+        hiddenIcon = null;
         content.setScaleX(1f);
         content.setScaleY(1f);
         content.setAlpha(1f);
@@ -413,7 +533,7 @@ public class MainActivity extends Activity {
         float cx = a[0] - r[0] + anchor.getWidth() / 2f;
         float cy = a[1] - r[1] + anchor.getHeight() / 2f;
         float s = dp(28);
-        RectF rect = new RectF(cx - s, cy - s, cx + s, cy + s);
+        RectF rect = originRect(new RectF(cx - s, cy - s, cx + s, cy + s));
         Drawable ic;
         try { ic = getPackageManager().getApplicationIcon(getPackageName()); }
         catch (Exception e) { ic = new ColorDrawable(0xFF2F7BFF); }
@@ -447,7 +567,7 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "Can't open this app", Toast.LENGTH_SHORT).show();
     }
 
-    // ----------------------------------------------- pull down -> Settings
+    // ------------------------------- touch: pull down = Settings, swipe up = apps
 
     private float heldPx() { return dp(110); }
 
@@ -455,12 +575,22 @@ public class MainActivity extends Activity {
         return panel != null && panel.getVisibility() == View.VISIBLE;
     }
 
+    private void cancelChildren(MotionEvent ev) {
+        MotionEvent c = MotionEvent.obtain(ev);
+        c.setAction(MotionEvent.ACTION_CANCEL);
+        super.dispatchTouchEvent(c);
+        c.recycle();
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
         if (panelVisible() || zooming || zoom != null) return super.dispatchTouchEvent(ev);
+        final boolean cm = copyMode();
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                downX = ev.getX();
                 downY = ev.getY();
                 pulling = false;
+                dragging = false;
                 swallow = false;
                 if (held && ev.getY() > heldPx() + topInset) {
                     setHold(false);
@@ -471,16 +601,33 @@ public class MainActivity extends Activity {
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (swallow) return true;
-                if (!pulling && tracking && !held) {
+                if (!pulling && !dragging && tracking && !held) {
                     float dy = ev.getY() - downY;
-                    if (dy > slop * 2 && !grid.canScrollVertically(-1)) {
+                    float dx = ev.getX() - downX;
+                    boolean vertical = Math.abs(dy) > Math.abs(dx) * 1.4f;
+                    if (vertical && cm && cfg.swipeUp && !drawerOpen && dy < -slop * 2) {
+                        dragging = true;
+                        dragBase = screenH();
+                        cancelChildren(ev);
+                        drawer.animate().cancel();
+                        drawer.setVisibility(View.VISIBLE);
+                    } else if (vertical && cm && drawerOpen && dy > slop * 2
+                            && !grid.canScrollVertically(-1)) {
+                        dragging = true;
+                        dragBase = 0f;
+                        cancelChildren(ev);
+                        drawer.animate().cancel();
+                    } else if (vertical && dy > slop * 2 && !(cm && drawerOpen)
+                            && (cm || !grid.canScrollVertically(-1))) {
                         pulling = true;
-                        MotionEvent c = MotionEvent.obtain(ev);
-                        c.setAction(MotionEvent.ACTION_CANCEL);
-                        super.dispatchTouchEvent(c);
-                        c.recycle();
+                        cancelChildren(ev);
                         settingsBtn.setVisibility(View.VISIBLE);
                     }
+                }
+                if (dragging) {
+                    float h = screenH();
+                    drawer.setTranslationY(Math.max(0f, Math.min(h, dragBase + (ev.getY() - downY))));
+                    return true;
                 }
                 if (pulling) {
                     offset = Math.max(0f, Math.min((ev.getY() - downY) * 0.55f, dp(170)));
@@ -493,6 +640,13 @@ public class MainActivity extends Activity {
             case MotionEvent.ACTION_CANCEL:
                 tracking = false;
                 if (swallow) { swallow = false; return true; }
+                if (dragging) {
+                    dragging = false;
+                    float tr = drawer.getTranslationY();
+                    float h = screenH();
+                    setDrawer(drawerOpen ? tr <= h * 0.25f : tr <= h * 0.75f);
+                    return true;
+                }
                 if (pulling) {
                     pulling = false;
                     setHold(offset > dp(70));
@@ -527,12 +681,15 @@ public class MainActivity extends Activity {
                 @Override public void onBack() { hideSettings(); }
                 @Override public void onPreview(View anchor) { preview(anchor); }
                 @Override public void onSwitchLauncher() { openHomeChooser(); }
+                @Override public void onCopy(String pkg, String label) { copyFrom(pkg, label); }
+                @Override public void onLayoutChanged() { applyLayout(); }
             });
             panel.setPadding(0, topInset, 0, bottomInset);
             panel.setVisibility(View.GONE);
             root.addView(panel, new FrameLayout.LayoutParams(-1, -1));
         }
         setHold(false);
+        panel.refresh();
         panel.setVisibility(View.VISIBLE);
         panel.setTranslationY(root.getHeight());
         panel.animate().translationY(0f).setDuration(280)
